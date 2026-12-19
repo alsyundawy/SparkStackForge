@@ -29,8 +29,13 @@ The script produces:
 - `dist/SparkStackForge-1.1.4-macOS12.0+-universal.dmg`
 - `dist/SparkStackForge-1.1.4-macOS12.0+-universal.dmg.sha256`
 
-### Node.js LTS 20–26 Runtime Pinning on macOS
-The installer script installs Homebrew `node` (latest Active LTS `26.15.1 LTS`). Teams maintaining older services can pin **Node.js 24 LTS** (`24.24.0 LTS`) or **Node.js 22 LTS** (`22.24.0 LTS`) via `brew install node@24 node@22` or a version manager (`fnm` / `nvm`). Node.js `20.20.2` is End-of-Life (April 30, 2026) and should only be used for legacy migration environments.
+### Node.js LTS 20–26, Python 3.10–3.15 & Yarn Pinning on macOS
+The installer script installs Homebrew `composer`, `node` (latest Active LTS `26.15.1 LTS`), `python@3.15`, `mysql@8.4`, and runs `corepack enable && corepack prepare yarn@4.19.0 --activate`.
+- Node.js LTS pinning: `brew install node@24 node@22` (`20.20.2` is EOL).
+- Python pinning: `brew install python@3.14 python@3.13 python@3.12 python@3.11` (`3.10.22` is EOL), then run `bash scripts/setup-python.sh` to create `.venv`.
+
+### Resetting the MySQL `root` Password on macOS
+Use **MySQL → Users & Reset** in the UI to generate an ephemeral `ALTER USER` statement for any local user. If the `root` password is forgotten, run `bash scripts/mysql-reset-root.sh` from the extracted bundle, which restarts `mysql@8.4` with `--skip-grant-tables --skip-networking`, prompts with hidden input, updates both `localhost` and `127.0.0.1`, and restarts the service cleanly.
 
 ### Automated CI Build (No Local Mac Needed)
 Push the extracted folder to a GitHub repository and run `.github/workflows/build-macos-dmg.yml` on `macos-14`. Download the compiled Universal `.dmg` artifact from the GitHub Actions run summary.

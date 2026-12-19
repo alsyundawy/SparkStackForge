@@ -5,6 +5,7 @@
 
 import { HardDriveDownload, Menu, Moon, RotateCcw, Sun } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AppsCatalogView } from './components/AppsCatalogView';
 import { ConfigsView } from './components/ConfigsView';
 import { DmgBuilderView } from './components/DmgBuilderView';
 import { DnsView } from './components/DnsView';
@@ -21,14 +22,20 @@ import {
   LEGACY_STORAGE_KEY,
   NODE_LEGACY_VERSION_MAP,
   STORAGE_KEY,
+  YARN_VERSION_OPTIONS,
 } from './data/defaults';
 import type {
   DnsRecord,
   DmgBuildConfig,
+  InstalledScript,
+  MysqlColumn,
   MysqlDatabase,
+  MysqlTable,
   MysqlUser,
   NavSection,
   NodeApp,
+  NodePackageItem,
+  PackageManager,
   ServiceId,
   SslCertificate,
   StackState,
@@ -40,6 +47,7 @@ import { detectPortConflicts } from './utils/validation';
 const SECTION_TITLES: Record<NavSection, string> = {
   overview: 'Services',
   vhosts: 'Virtual Hosts',
+  apps: 'Apps & Frameworks',
   dns: 'DNS Resolver',
   ssl: 'SSL & Local CA',
   node: 'Node.js Apps',
@@ -99,10 +107,18 @@ function loadInitialState(): StackState {
       };
     });
     const migratedNodeApps = Array.isArray(parsed.nodeApps)
-      ? parsed.nodeApps.map((app) => ({
-          ...app,
-          nodeVersion: migrateNodeVersion(app.nodeVersion),
-        }))
+      ? parsed.nodeApps.map((app) => {
+          const defaultMatch = DEFAULT_STACK_STATE.nodeApps.find((d) => d.id === app.id);
+          return {
+            ...app,
+            nodeVersion: migrateNodeVersion(app.nodeVersion),
+            packageManager: app.packageManager ?? defaultMatch?.packageManager ?? 'npm',
+            yarnVersion: app.yarnVersion ?? defaultMatch?.yarnVersion ?? YARN_VERSION_OPTIONS[0],
+            packages: Array.isArray(app.packages)
+              ? app.packages
+              : (defaultMatch?.packages ?? []),
+          };
+        })
       : DEFAULT_STACK_STATE.nodeApps;
     const savedRootCa = parsed.rootCa;
     const migratedRootCa = {
@@ -146,6 +162,12 @@ function loadInitialState(): StackState {
       ...parsed,
       services: migratedServices,
       nodeApps: migratedNodeApps,
+      mysqlTables: Array.isArray(parsed.mysqlTables)
+        ? parsed.mysqlTables
+        : DEFAULT_STACK_STATE.mysqlTables,
+      installedScripts: Array.isArray(parsed.installedScripts)
+        ? parsed.installedScripts
+        : DEFAULT_STACK_STATE.installedScripts,
       rootCa: migratedRootCa,
       dmgConfig: migratedDmg,
     };
@@ -228,6 +250,7 @@ export default function App() {
           apache: 64,
           php: 94,
           node: 142,
+          python: 48,
           mysql: 286,
           dns: 12,
           ssl: 0,
@@ -329,11 +352,13 @@ export default function App() {
                   ? 142
                   : s.id === 'php'
                     ? 94
-                    : s.id === 'nginx'
-                      ? 28
-                      : s.id === 'dns'
-                        ? 12
-                        : 0,
+                    : s.id === 'python'
+                      ? 48
+                      : s.id === 'nginx'
+                        ? 28
+                        : s.id === 'dns'
+                          ? 12
+                          : 0,
       })),
     }));
   }
@@ -497,6 +522,86 @@ export default function App() {
     }));
   }
 
+  function handleChangePackageManager(
+    appId: string,
+    pm: PackageManager,
+    yarnVersion?: string
+  ) {
+    setState((prev) => ({
+      ...prev,
+      nodeApps: prev.nodeApps.map((app) =>
+        app.id === appId
+          ? {
+              ...app,
+              packageManager: pm,
+              yarnVersion: yarnVersion ?? app.yarnVersion ?? YARN_VERSION_OPTIONS[0],
+            }
+          : app
+      ),
+    }));
+  }
+
+  function handleAddPackage(appId: string, pkg: NodePackageItem) {
+    setState((prev) => ({
+      ...prev,
+      nodeApps: prev.nodeApps.map((app) =>
+        app.id === appId
+          ? {
+              ...app,
+              packages: [
+                ...app.packages.filter((p) => p.name.toLowerCase() !== pkg.name.toLowerCase()),
+                pkg,
+              ],
+            }
+          : app
+      ),
+    }));
+  }
+
+  function handleUpdatePackage(appId: string, pkgName: string) {
+    setState((prev) => ({
+      ...prev,
+      nodeApps: prev.nodeApps.map((app) =>
+        app.id === appId
+          ? {
+              ...app,
+              packages: app.packages.map((p) =>
+                p.name === pkgName ? { ...p, current: p.latest } : p
+              ),
+            }
+          : app
+      ),
+    }));
+  }
+
+  function handleUpdateAllPackages(appId: string) {
+    setState((prev) => ({
+      ...prev,
+      nodeApps: prev.nodeApps.map((app) =>
+        app.id === appId
+          ? {
+              ...app,
+              packages: app.packages.map((p) => ({ ...p, current: p.latest })),
+            }
+          : app
+      ),
+    }));
+  }
+
+  function handleRemovePackage(appId: string, pkgName: string) {
+    setState((prev) => ({
+      ...prev,
+      nodeApps: prev.nodeApps.map((app) =>
+        app.id === appId
+          ? {
+              ...app,
+              packages: app.packages.filter((p) => p.name !== pkgName),
+            }
+          : app
+      ),
+    }));
+  }
+
   function handleAddDatabase(db: MysqlDatabase) {
     setState((prev) => ({
       ...prev,
@@ -505,10 +610,16 @@ export default function App() {
   }
 
   function handleDeleteDatabase(id: string) {
-    setState((prev) => ({
-      ...prev,
-      databases: prev.databases.filter((d) => d.id !== id),
-    }));
+    setState((prev) => {
+      const target = prev.databases.find((d) => d.id === id);
+      return {
+        ...prev,
+        databases: prev.databases.filter((d) => d.id !== id),
+        mysqlTables: target
+          ? prev.mysqlTables.filter((t) => t.dbName !== target.name)
+          : prev.mysqlTables,
+      };
+    });
   }
 
   function handleAddUser(user: MysqlUser) {
@@ -518,10 +629,202 @@ export default function App() {
     }));
   }
 
+  function handleResetUserPassword(
+    id: string,
+    authPlugin: MysqlUser['authPlugin']
+  ) {
+    const today = new Date().toISOString().slice(0, 10);
+    setState((prev) => ({
+      ...prev,
+      mysqlUsers: prev.mysqlUsers.map((u) =>
+        u.id === id
+          ? { ...u, authPlugin, lastPasswordReset: today }
+          : u
+      ),
+    }));
+  }
+
   function handleDeleteUser(id: string) {
     setState((prev) => ({
       ...prev,
       mysqlUsers: prev.mysqlUsers.filter((u) => u.id !== id),
+    }));
+  }
+
+  function handleCreateTable(table: MysqlTable) {
+    setState((prev) => ({
+      ...prev,
+      mysqlTables: [...prev.mysqlTables, table],
+      databases: prev.databases.map((d) =>
+        d.name === table.dbName ? { ...d, tablesCount: d.tablesCount + 1 } : d
+      ),
+    }));
+  }
+
+  function handleDeleteTable(tableId: string) {
+    setState((prev) => {
+      const target = prev.mysqlTables.find((t) => t.id === tableId);
+      return {
+        ...prev,
+        mysqlTables: prev.mysqlTables.filter((t) => t.id !== tableId),
+        databases: target
+          ? prev.databases.map((d) =>
+              d.name === target.dbName
+                ? { ...d, tablesCount: Math.max(0, d.tablesCount - 1) }
+                : d
+            )
+          : prev.databases,
+      };
+    });
+  }
+
+  function handleAddColumn(tableId: string, column: MysqlColumn) {
+    setState((prev) => ({
+      ...prev,
+      mysqlTables: prev.mysqlTables.map((t) =>
+        t.id === tableId
+          ? {
+              ...t,
+              columns: [...t.columns, column],
+              rows: t.rows.map((r) => ({
+                ...r,
+                [column.name]:
+                  column.defaultValue !== undefined
+                    ? column.defaultValue
+                    : column.nullable
+                      ? null
+                      : '',
+              })),
+            }
+          : t
+      ),
+    }));
+  }
+
+  function handleInsertRow(
+    tableId: string,
+    row: Record<string, string | number | null>
+  ) {
+    setState((prev) => ({
+      ...prev,
+      mysqlTables: prev.mysqlTables.map((t) =>
+        t.id === tableId ? { ...t, rows: [...t.rows, row] } : t
+      ),
+    }));
+  }
+
+  function handleUpdateRow(
+    tableId: string,
+    rowIndex: number,
+    row: Record<string, string | number | null>
+  ) {
+    setState((prev) => ({
+      ...prev,
+      mysqlTables: prev.mysqlTables.map((t) =>
+        t.id === tableId
+          ? {
+              ...t,
+              rows: t.rows.map((existing, idx) => (idx === rowIndex ? row : existing)),
+            }
+          : t
+      ),
+    }));
+  }
+
+  function handleDeleteRow(tableId: string, rowIndex: number) {
+    setState((prev) => ({
+      ...prev,
+      mysqlTables: prev.mysqlTables.map((t) =>
+        t.id === tableId
+          ? { ...t, rows: t.rows.filter((_, idx) => idx !== rowIndex) }
+          : t
+      ),
+    }));
+  }
+
+  function handleInstallScript(payload: {
+    script: InstalledScript;
+    createDb: boolean;
+    sslEnabled: boolean;
+    proxyPort?: number;
+  }) {
+    const { script, createDb, sslEnabled, proxyPort } = payload;
+    const today = new Date().toISOString().slice(0, 10);
+    setState((prev) => {
+      const nextScripts = [script, ...prev.installedScripts];
+      const hasVhost = prev.vhosts.some(
+        (v) => v.domain.toLowerCase() === script.domain.toLowerCase()
+      );
+      const nextVhosts: VirtualHost[] = hasVhost
+        ? prev.vhosts
+        : [
+            {
+              id: `vh-${Date.now()}`,
+              domain: script.domain,
+              aliases: [`www.${script.domain}`],
+              engine: script.engine,
+              documentRoot: script.directory,
+              phpVersion: script.runtime === 'php' ? script.runtimeVersion : '8.6',
+              proxyTargetPort: script.engine === 'proxy' ? (proxyPort ?? 8000) : undefined,
+              sslEnabled,
+              forceHttps: sslEnabled,
+              http2: true,
+              enabled: true,
+              createdAt: today,
+            },
+            ...prev.vhosts,
+          ];
+      const hasDns = prev.dnsRecords.some(
+        (r) => r.type === 'A' && r.host.toLowerCase() === script.domain.toLowerCase()
+      );
+      const nextDns: DnsRecord[] = hasDns
+        ? prev.dnsRecords
+        : [
+            {
+              id: `dns-${Date.now()}`,
+              host: script.domain,
+              type: 'A',
+              value: '127.0.0.1',
+              ttl: 60,
+              enabled: true,
+              comment: `Auto-created for ${script.name}`,
+            },
+            ...prev.dnsRecords,
+          ];
+      const shouldCreateDb =
+        createDb &&
+        Boolean(script.dbName) &&
+        !prev.databases.some(
+          (d) => d.name.toLowerCase() === (script.dbName ?? '').toLowerCase()
+        );
+      const nextDatabases: MysqlDatabase[] = shouldCreateDb && script.dbName
+        ? [
+            ...prev.databases,
+            {
+              id: `db-${Date.now()}`,
+              name: script.dbName,
+              charset: 'utf8mb4',
+              collation: 'utf8mb4_unicode_ci',
+              sizeMb: 0.2,
+              tablesCount: 0,
+              createdAt: today,
+            },
+          ]
+        : prev.databases;
+      return {
+        ...prev,
+        installedScripts: nextScripts,
+        vhosts: nextVhosts,
+        dnsRecords: nextDns,
+        databases: nextDatabases,
+      };
+    });
+  }
+
+  function handleUninstallScript(id: string) {
+    setState((prev) => ({
+      ...prev,
+      installedScripts: prev.installedScripts.filter((s) => s.id !== id),
     }));
   }
 
@@ -548,6 +851,7 @@ export default function App() {
           runningServices,
           totalServices: state.services.length,
           vhosts: state.vhosts.length,
+          apps: state.installedScripts.length,
           dns: state.dnsRecords.length,
           certs: state.certificates.filter((c) => c.status !== 'revoked').length,
           nodeApps: state.nodeApps.length,
@@ -644,6 +948,16 @@ export default function App() {
             />
           )}
 
+          {activeSection === 'apps' && (
+            <AppsCatalogView
+              installed={state.installedScripts}
+              defaultTld={state.dnsSettings.tld}
+              defaultRootPath={state.dmgConfig.rootPath}
+              onInstallScript={handleInstallScript}
+              onUninstallScript={handleUninstallScript}
+            />
+          )}
+
           {activeSection === 'dns' && (
             <DnsView
               state={state}
@@ -686,6 +1000,11 @@ export default function App() {
               onToggleApp={handleToggleNodeApp}
               onRestartApp={handleRestartNodeApp}
               onDeleteApp={handleDeleteNodeApp}
+              onChangePackageManager={handleChangePackageManager}
+              onAddPackage={handleAddPackage}
+              onUpdatePackage={handleUpdatePackage}
+              onUpdateAllPackages={handleUpdateAllPackages}
+              onRemovePackage={handleRemovePackage}
             />
           )}
 
@@ -695,6 +1014,7 @@ export default function App() {
               onAddDatabase={handleAddDatabase}
               onDeleteDatabase={handleDeleteDatabase}
               onAddUser={handleAddUser}
+              onResetUserPassword={handleResetUserPassword}
               onDeleteUser={handleDeleteUser}
               onUpdateSettings={(patch) =>
                 setState((prev) => ({
@@ -702,6 +1022,12 @@ export default function App() {
                   mysqlSettings: { ...prev.mysqlSettings, ...patch },
                 }))
               }
+              onCreateTable={handleCreateTable}
+              onDeleteTable={handleDeleteTable}
+              onAddColumn={handleAddColumn}
+              onInsertRow={handleInsertRow}
+              onUpdateRow={handleUpdateRow}
+              onDeleteRow={handleDeleteRow}
             />
           )}
 

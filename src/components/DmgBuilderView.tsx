@@ -96,7 +96,7 @@ export function DmgBuilderView({ state, onUpdateConfig }: DmgBuilderViewProps) {
             Universal DMG builder
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Package Apache, Nginx, PHP 8.1–8.6, Node.js LTS 20–26, MySQL 8.4 LTS, DNS, SSL, and virtual hosts into a macOS {dmgConfig.minMacOS}+ Universal installer bundle.
+            Package Apache, Nginx, PHP 8.1–8.6, Node.js LTS 20–26, Python 3.10–3.15, Yarn/npm, MySQL 8.4 LTS, Apps &amp; Frameworks, DNS, SSL, and virtual hosts into a macOS {dmgConfig.minMacOS}+ Universal installer bundle.
           </p>
         </div>
         <button

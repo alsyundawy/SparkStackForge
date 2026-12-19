@@ -62,6 +62,13 @@ export function SslView({
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
+    for (const san of parsedSans) {
+      const sanCheck = validateDomain(san, true);
+      if (!sanCheck.valid) {
+        setFormError(`Invalid SAN "${san}": ${sanCheck.error ?? 'Enter a valid domain or wildcard.'}`);
+        return;
+      }
+    }
     const finalSans = parsedSans.length > 0 ? parsedSans : [cleanCn];
 
     const today = new Date();

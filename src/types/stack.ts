@@ -3,6 +3,7 @@ export type ServiceId =
   | 'nginx'
   | 'php'
   | 'node'
+  | 'python'
   | 'mysql'
   | 'dns'
   | 'ssl';
@@ -20,6 +21,7 @@ export type CertStatus = 'valid' | 'expiring' | 'revoked';
 export type NavSection =
   | 'overview'
   | 'vhosts'
+  | 'apps'
   | 'dns'
   | 'ssl'
   | 'node'
@@ -83,17 +85,29 @@ export interface SslCertificate {
   serial: string;
 }
 
+export type PackageManager = 'npm' | 'yarn';
+
+export interface NodePackageItem {
+  name: string;
+  current: string;
+  latest: string;
+  kind: 'dependencies' | 'devDependencies';
+}
+
 export interface NodeApp {
   id: string;
   name: string;
   framework: 'Express' | 'Next.js' | 'Fastify' | 'Vite' | 'NestJS';
   nodeVersion: string;
+  packageManager: PackageManager;
+  yarnVersion?: string;
   directory: string;
   entryCommand: string;
   port: number;
   status: ServiceStatus;
   domain?: string;
   envPairs: Array<{ key: string; value: string }>;
+  packages: NodePackageItem[];
 }
 
 export interface MysqlDatabase {
@@ -106,6 +120,23 @@ export interface MysqlDatabase {
   createdAt: string;
 }
 
+export interface MysqlColumn {
+  name: string;
+  type: string;
+  nullable: boolean;
+  key?: 'PRI' | 'UNI' | 'MUL';
+  defaultValue?: string;
+}
+
+export interface MysqlTable {
+  id: string;
+  dbName: string;
+  name: string;
+  engine: 'InnoDB' | 'MyISAM';
+  columns: MysqlColumn[];
+  rows: Array<Record<string, string | number | null>>;
+}
+
 export interface MysqlUser {
   id: string;
   username: string;
@@ -113,6 +144,37 @@ export interface MysqlUser {
   databases: string[];
   privileges: 'ALL PRIVILEGES' | 'READ & WRITE' | 'READ ONLY';
   authPlugin: 'caching_sha2_password' | 'mysql_native_password';
+  lastPasswordReset?: string;
+}
+
+export type AppCategory = 'cms' | 'framework' | 'admin' | 'ecommerce' | 'tool';
+
+export interface ScriptCatalogItem {
+  id: string;
+  name: string;
+  category: AppCategory;
+  runtime: 'php' | 'node' | 'python';
+  version: string;
+  minPhp?: string;
+  requiresDb: boolean;
+  defaultPort?: number;
+  summary: string;
+  commandTemplate: string;
+}
+
+export interface InstalledScript {
+  id: string;
+  catalogId: string;
+  name: string;
+  version: string;
+  domain: string;
+  directory: string;
+  engine: WebEngine;
+  runtime: 'php' | 'node' | 'python';
+  runtimeVersion: string;
+  dbName?: string;
+  installScript: string;
+  installedAt: string;
 }
 
 export interface DmgBuildConfig {
@@ -150,7 +212,9 @@ export interface StackState {
   rootCa: RootCaConfig;
   nodeApps: NodeApp[];
   databases: MysqlDatabase[];
+  mysqlTables: MysqlTable[];
   mysqlUsers: MysqlUser[];
+  installedScripts: InstalledScript[];
   dmgConfig: DmgBuildConfig;
   mysqlSettings: {
     bindAddress: string;

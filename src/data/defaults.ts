@@ -38,6 +38,25 @@ export const NODE_LEGACY_VERSION_MAP: Record<string, string> = {
   '20.20.2': '20.20.2 (EOL)',
 };
 
+/**
+ * Verified Python 3.10–3.15 patch releases as of December 2026 (python.org):
+ * - 3.15.3 — Current stable feature release
+ * - 3.14.11 — Active maintenance
+ * - 3.13.18 / 3.12.16 / 3.11.18 — Security fixes only
+ * - 3.10.22 (EOL) — Final EOL release (Oct 2026)
+ */
+export const PYTHON_VERSION_OPTIONS = [
+  '3.15.3',
+  '3.14.11',
+  '3.13.18',
+  '3.12.16',
+  '3.11.18',
+  '3.10.22 (EOL)',
+] as const;
+
+export const YARN_VERSION_OPTIONS = ['4.19.0', '1.22.22'] as const;
+export const NPM_VERSION = '11.21.3';
+
 export const DEFAULT_STACK_STATE: StackState = {
   services: [
     {
@@ -118,7 +137,27 @@ export const DEFAULT_STACK_STATE: StackState = {
       dataPath: '/Users/dev/Sites/api-server',
       logLines: [
         '2026-12-19 08:14:04 [node] Runtime v26.15.1 LTS active (arm64/x86_64 universal)',
+        '2026-12-19 08:14:05 [pkg] npm 11.21.3 · Yarn 4.19.0 ready (corepack enabled)',
         '2026-12-19 08:14:06 [api.test] Express server listening on http://127.0.0.1:3001',
+      ],
+    },
+    {
+      id: 'python',
+      name: 'Python Runtime',
+      subtitle: 'WSGI / ASGI apps (Python 3.10–3.15) with venv',
+      status: 'stopped',
+      version: '3.15.3',
+      availableVersions: [...PYTHON_VERSION_OPTIONS],
+      port: 8000,
+      autoStart: false,
+      pid: null,
+      memoryMb: 0,
+      cpuPercent: 0,
+      configPath: '/Applications/SparkStackForge.app/Contents/Resources/etc/python/pyenv.cfg',
+      dataPath: '/Users/dev/Sites/python-apps',
+      logLines: [
+        '2026-12-19 08:12:00 [python] Detected Python 3.15.3 (3.10–3.15 matrix ready)',
+        '2026-12-19 08:12:00 [python] Virtualenv & pip ready for Django / FastAPI / Flask',
       ],
     },
     {
@@ -335,6 +374,8 @@ export const DEFAULT_STACK_STATE: StackState = {
       name: 'Core API Server',
       framework: 'Express',
       nodeVersion: '26.15.1 LTS',
+      packageManager: 'npm',
+      yarnVersion: '4.19.0',
       directory: '/Users/dev/Sites/api-server',
       entryCommand: 'node dist/server.js',
       port: 3001,
@@ -345,20 +386,103 @@ export const DEFAULT_STACK_STATE: StackState = {
         { key: 'DB_HOST', value: '127.0.0.1' },
         { key: 'DB_PORT', value: '3306' },
       ],
+      packages: [
+        { name: 'express', current: '4.21.1', latest: '4.21.2', kind: 'dependencies' },
+        { name: 'cors', current: '2.8.5', latest: '2.8.5', kind: 'dependencies' },
+        { name: 'dotenv', current: '16.4.7', latest: '17.2.3', kind: 'dependencies' },
+        { name: 'mysql2', current: '3.11.4', latest: '3.12.0', kind: 'dependencies' },
+        { name: 'tsx', current: '4.19.2', latest: '4.21.0', kind: 'devDependencies' },
+      ],
     },
     {
       id: 'node-web',
       name: 'Storefront SSR',
       framework: 'Next.js',
       nodeVersion: '24.24.0 LTS',
+      packageManager: 'yarn',
+      yarnVersion: '4.19.0',
       directory: '/Users/dev/Sites/storefront',
-      entryCommand: 'npm run dev -- --port 3002',
+      entryCommand: 'yarn dev --port 3002',
       port: 3002,
       status: 'stopped',
       domain: 'store.test',
       envPairs: [
         { key: 'NODE_ENV', value: 'development' },
         { key: 'API_BASE', value: 'https://api.test' },
+      ],
+      packages: [
+        { name: 'next', current: '15.2.0', latest: '15.5.4', kind: 'dependencies' },
+        { name: 'react', current: '19.0.1', latest: '19.0.1', kind: 'dependencies' },
+        { name: 'tailwindcss', current: '4.1.0', latest: '4.3.3', kind: 'devDependencies' },
+        { name: 'typescript', current: '5.8.2', latest: '5.9.3', kind: 'devDependencies' },
+      ],
+    },
+  ],
+  installedScripts: [],
+  mysqlTables: [
+    {
+      id: 'tbl-users',
+      dbName: 'app_local',
+      name: 'users',
+      engine: 'InnoDB',
+      columns: [
+        { name: 'id', type: 'BIGINT UNSIGNED', nullable: false, key: 'PRI' },
+        { name: 'name', type: 'VARCHAR(120)', nullable: false },
+        { name: 'email', type: 'VARCHAR(190)', nullable: false, key: 'UNI' },
+        { name: 'role', type: 'VARCHAR(32)', nullable: false, defaultValue: 'member' },
+        { name: 'status', type: 'VARCHAR(24)', nullable: false, defaultValue: 'active' },
+      ],
+      rows: [
+        { id: 1, name: 'Aulia Pratama', email: 'aulia@app.test', role: 'admin', status: 'active' },
+        { id: 2, name: 'Raka Wijaya', email: 'raka@app.test', role: 'editor', status: 'active' },
+        { id: 3, name: 'Sinta Lestari', email: 'sinta@app.test', role: 'member', status: 'invited' },
+      ],
+    },
+    {
+      id: 'tbl-settings',
+      dbName: 'app_local',
+      name: 'settings',
+      engine: 'InnoDB',
+      columns: [
+        { name: 'id', type: 'INT UNSIGNED', nullable: false, key: 'PRI' },
+        { name: 'option_key', type: 'VARCHAR(100)', nullable: false, key: 'UNI' },
+        { name: 'option_value', type: 'TEXT', nullable: true },
+      ],
+      rows: [
+        { id: 1, option_key: 'site_name', option_value: 'SparkStackForge Local App' },
+        { id: 2, option_key: 'timezone', option_value: 'Asia/Jakarta' },
+        { id: 3, option_key: 'maintenance_mode', option_value: 'off' },
+      ],
+    },
+    {
+      id: 'tbl-pages',
+      dbName: 'portal_cms',
+      name: 'pages',
+      engine: 'InnoDB',
+      columns: [
+        { name: 'id', type: 'BIGINT UNSIGNED', nullable: false, key: 'PRI' },
+        { name: 'slug', type: 'VARCHAR(120)', nullable: false, key: 'UNI' },
+        { name: 'title', type: 'VARCHAR(180)', nullable: false },
+        { name: 'published', type: 'TINYINT(1)', nullable: false, defaultValue: '1' },
+      ],
+      rows: [
+        { id: 1, slug: 'home', title: 'Welcome Portal', published: 1 },
+        { id: 2, slug: 'docs', title: 'Developer Handbook', published: 1 },
+      ],
+    },
+    {
+      id: 'tbl-events',
+      dbName: 'events_sandbox',
+      name: 'events',
+      engine: 'InnoDB',
+      columns: [
+        { name: 'id', type: 'BIGINT UNSIGNED', nullable: false, key: 'PRI' },
+        { name: 'event_name', type: 'VARCHAR(120)', nullable: false, key: 'MUL' },
+        { name: 'source', type: 'VARCHAR(64)', nullable: false },
+      ],
+      rows: [
+        { id: 1, event_name: 'user.login', source: 'api.test' },
+        { id: 2, event_name: 'ssl.renewed', source: 'system' },
       ],
     },
   ],

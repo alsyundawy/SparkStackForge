@@ -6,6 +6,7 @@ import {
   HardDriveDownload,
   LayoutGrid,
   Network,
+  Package,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ interface SidebarProps {
     runningServices: number;
     totalServices: number;
     vhosts: number;
+    apps: number;
     dns: number;
     certs: number;
     nodeApps: number;
@@ -36,6 +38,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'overview', label: 'Services', icon: LayoutGrid },
   { id: 'vhosts', label: 'Virtual Hosts', icon: Globe },
+  { id: 'apps', label: 'Apps & Scripts', icon: Package },
   { id: 'dns', label: 'DNS Resolver', icon: Network },
   { id: 'ssl', label: 'SSL & Local CA', icon: ShieldCheck },
   { id: 'node', label: 'Node.js Apps', icon: Cpu },
@@ -57,6 +60,8 @@ export function Sidebar({
         return `${counts.runningServices}/${counts.totalServices}`;
       case 'vhosts':
         return String(counts.vhosts);
+      case 'apps':
+        return String(counts.apps);
       case 'dns':
         return String(counts.dns);
       case 'ssl':

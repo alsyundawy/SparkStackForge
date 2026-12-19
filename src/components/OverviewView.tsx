@@ -79,7 +79,7 @@ export function OverviewView({
             Local stack services
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Unified runtime control for Apache, Nginx, PHP-FPM, Node.js, MySQL, DNS, and Local SSL on macOS 12+.
+            Unified runtime control for Apache, Nginx, PHP-FPM, Node.js, Python, MySQL, DNS, and Local SSL on macOS 12+.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">

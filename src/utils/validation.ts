@@ -115,6 +115,36 @@ export function validateBundleId(bundleId: string): ValidationResult {
   return { valid: true };
 }
 
+const NPM_PACKAGE_PATTERN =
+  /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+
+export function validatePackageName(name: string): ValidationResult {
+  if (UNSAFE_CONTROL_CHARS.test(name)) {
+    return { valid: false, error: 'Package name contains invalid control characters.' };
+  }
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 214) {
+    return { valid: false, error: 'Enter a valid package name (1–214 characters).' };
+  }
+  if (!NPM_PACKAGE_PATTERN.test(trimmed)) {
+    return {
+      valid: false,
+      error: 'Use lowercase npm/Yarn format such as axios or @types/node.',
+    };
+  }
+  return { valid: true };
+}
+
+export function validatePasswordStrength(password: string): ValidationResult {
+  if (UNSAFE_CONTROL_CHARS.test(password)) {
+    return { valid: false, error: 'Password cannot contain newline or null characters.' };
+  }
+  if (password.length < 8) {
+    return { valid: false, error: 'Password must be at least 8 characters long.' };
+  }
+  return { valid: true };
+}
+
 export function detectPortConflicts(
   services: StackService[],
   nodeApps: NodeApp[]

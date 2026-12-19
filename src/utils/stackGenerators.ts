@@ -2,8 +2,11 @@ import type {
   DnsRecord,
   DmgBuildConfig,
   MysqlDatabase,
+  MysqlTable,
   MysqlUser,
+  NodeApp,
   RootCaConfig,
+  ScriptCatalogItem,
   SslCertificate,
   StackState,
   VirtualHost,
@@ -354,6 +357,204 @@ export function generateMysqlInitSql(
   ].join('\n');
 }
 
+export function generateMysqlResetPasswordSql(
+  username: string,
+  host: string,
+  newPassword: string,
+  authPlugin: MysqlUser['authPlugin']
+): string {
+  const safeUser = sanitizeSqlString(username);
+  const safeHost = sanitizeSqlString(host || '127.0.0.1');
+  const safePass = newPassword.replace(/[\r\n\0]/g, '').replace(/'/g, "''");
+  return [
+    `-- ${APP_NAME} ${APP_VERSION} — Reset Password for '${safeUser}'@'${safeHost}'`,
+    '-- Run in MySQL client as root (do not commit plaintext passwords to git):',
+    `ALTER USER '${safeUser}'@'${safeHost}' IDENTIFIED WITH ${authPlugin} BY '${safePass}';`,
+    'FLUSH PRIVILEGES;',
+  ].join('\n');
+}
+
+export function generateMysqlRootRecoveryScript(): string {
+  return [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    `# ${APP_NAME} ${APP_VERSION} — macOS MySQL 8.4 LTS Root Password Recovery`,
+    'echo "1. Stopping active MySQL service..."',
+    'brew services stop mysql@8.4 || true',
+    '',
+    'echo "2. Starting MySQL safely without grant tables (loopback/socket only)..."',
+    'MYSQLD_SAFE="$(brew --prefix mysql@8.4)/bin/mysqld_safe"',
+    '"${MYSQLD_SAFE}" --skip-grant-tables --skip-networking &',
+    'MYSQL_PID=$!',
+    'sleep 3',
+    '',
+    'echo "3. Enter a strong new local root password (input hidden):"',
+    'read -rsp "New root password: " NEW_PW && echo',
+    'if [[ ${#NEW_PW} -lt 8 ]]; then',
+    '  echo "Password must be at least 8 characters." >&2',
+    '  kill "${MYSQL_PID}" || true',
+    '  exit 1',
+    'fi',
+    'ESCAPED_PW="${NEW_PW//\'/\'\'}"',
+    'mysql -u root <<SQL',
+    'FLUSH PRIVILEGES;',
+    "ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY '${ESCAPED_PW}';",
+    "ALTER USER 'root'@'127.0.0.1' IDENTIFIED WITH caching_sha2_password BY '${ESCAPED_PW}';",
+    'FLUSH PRIVILEGES;',
+    'SQL',
+    'unset NEW_PW ESCAPED_PW',
+    '',
+    'echo "4. Stopping recovery process and restarting MySQL normally..."',
+    'kill "${MYSQL_PID}" || true',
+    'wait "${MYSQL_PID}" 2>/dev/null || true',
+    'brew services start mysql@8.4',
+    'echo "MySQL root password reset complete."',
+  ].join('\n');
+}
+
+export function generateTableExportSql(table: MysqlTable): string {
+  const safeDb = sanitizeSqlIdentifier(table.dbName);
+  const safeTbl = sanitizeSqlIdentifier(table.name);
+  const colDefs = table.columns.map((c) => {
+    const nullClause = c.nullable ? 'NULL' : 'NOT NULL';
+    const defClause =
+      c.defaultValue !== undefined ? ` DEFAULT '${sanitizeSqlString(c.defaultValue)}'` : '';
+    const keyClause = c.key === 'PRI' ? ' PRIMARY KEY' : c.key === 'UNI' ? ' UNIQUE' : '';
+    return `  \`${sanitizeSqlIdentifier(c.name)}\` ${sanitizeConfigLine(c.type)} ${nullClause}${defClause}${keyClause}`;
+  });
+  const createStmt = [
+    `-- ${APP_NAME} ${APP_VERSION} SQL Dump: \`${safeDb}\`.\`${safeTbl}\``,
+    `CREATE TABLE IF NOT EXISTS \`${safeDb}\`.\`${safeTbl}\` (`,
+    colDefs.join(',\n'),
+    `) ENGINE=${table.engine} DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+  ].join('\n');
+
+  if (table.rows.length === 0) {
+    return createStmt;
+  }
+
+  const colNames = table.columns.map((c) => `\`${sanitizeSqlIdentifier(c.name)}\``).join(', ');
+  const insertLines = table.rows.map((row) => {
+    const vals = table.columns.map((c) => {
+      const v = row[c.name];
+      if (v === null || v === undefined) {
+        return 'NULL';
+      }
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        return String(v);
+      }
+      return `'${sanitizeSqlString(String(v))}'`;
+    });
+    return `INSERT INTO \`${safeDb}\`.\`${safeTbl}\` (${colNames}) VALUES (${vals.join(', ')});`;
+  });
+
+  return `${createStmt}\n\n${insertLines.join('\n')}`;
+}
+
+export function generateTableExportCsv(table: MysqlTable): string {
+  const escapeCsvCell = (raw: string | number | null | undefined): string => {
+    if (raw === null || raw === undefined) {
+      return '';
+    }
+    let str = String(raw);
+    if (typeof raw === 'string' && /^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
+    if (/[",\r\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const header = table.columns.map((c) => escapeCsvCell(c.name)).join(',');
+  const body = table.rows.map((row) =>
+    table.columns.map((c) => escapeCsvCell(row[c.name])).join(',')
+  );
+  return [header, ...body].join('\n');
+}
+
+export function generatePackageManagerCommand(
+  app: Pick<NodeApp, 'directory' | 'packageManager' | 'yarnVersion'>,
+  action: 'install' | 'update' | 'update-all' | 'switch-yarn' | 'enable-corepack',
+  pkgName?: string
+): string {
+  const safeDir = sanitizeShellValue(app.directory);
+  const safePkg = pkgName ? sanitizeShellValue(pkgName) : '';
+  const pm = app.packageManager;
+  const yarnVer = sanitizeShellValue(app.yarnVersion ?? '4.19.0');
+
+  if (action === 'enable-corepack') {
+    return `cd "${safeDir}" && corepack enable && corepack prepare yarn@${yarnVer} --activate`;
+  }
+  if (action === 'switch-yarn') {
+    return `cd "${safeDir}" && corepack enable && corepack prepare yarn@${yarnVer} --activate && yarn install`;
+  }
+  if (action === 'update-all') {
+    return pm === 'yarn'
+      ? `cd "${safeDir}" && yarn up`
+      : `cd "${safeDir}" && npm update`;
+  }
+  if (action === 'update') {
+    return pm === 'yarn'
+      ? `cd "${safeDir}" && yarn up ${safePkg}@latest`
+      : `cd "${safeDir}" && npm install ${safePkg}@latest`;
+  }
+  return pm === 'yarn'
+    ? `cd "${safeDir}" && yarn add ${safePkg}`
+    : `cd "${safeDir}" && npm install ${safePkg}`;
+}
+
+export function generatePythonVenvScript(pythonVersion: string, appDir: string): string {
+  const safeDir = sanitizeShellValue(appDir);
+  const cleanVer = sanitizeConfigLine(pythonVersion).replace(/\s*\(EOL\)$/, '');
+  const minorMatch = cleanVer.match(/^(\d+\.\d+)/);
+  const minor = minorMatch ? minorMatch[1] : '3.15';
+  return [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    `# ${APP_NAME} ${APP_VERSION} — Python ${cleanVer} virtualenv setup`,
+    `PYTHON_BIN="$(command -v python${minor} || command -v python3)"`,
+    `mkdir -p "${safeDir}"`,
+    `"${'${PYTHON_BIN}'}" -m venv "${safeDir}/.venv"`,
+    `"${safeDir}/.venv/bin/pip" install --upgrade pip setuptools wheel`,
+    `echo "Activated Python ${cleanVer} venv at ${safeDir}/.venv"`,
+  ].join('\n');
+}
+
+export function generateScriptInstallBash(
+  item: ScriptCatalogItem,
+  options: {
+    domain: string;
+    directory: string;
+    dbName?: string;
+    phpVersion?: string;
+    runtimeVersion?: string;
+  }
+): string {
+  const safeDomain = sanitizeConfigLine(options.domain);
+  const safeDir = sanitizeShellValue(options.directory);
+  const safeDb = options.dbName ? sanitizeSqlIdentifier(options.dbName) : '';
+  const safePhp = sanitizeConfigLine(options.phpVersion ?? '8.6');
+  const cmd = item.commandTemplate
+    .replace(/\{\{DIR\}\}/g, safeDir)
+    .replace(/\{\{DB\}\}/g, safeDb)
+    .replace(/\{\{PHP\}\}/g, safePhp);
+
+  return [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    `# ${APP_NAME} ${APP_VERSION} — Install ${sanitizeConfigLine(item.name)} ${sanitizeConfigLine(item.version)}`,
+    `# Domain: ${safeDomain} | Runtime: ${item.runtime} ${sanitizeConfigLine(options.runtimeVersion ?? safePhp)}`,
+    `mkdir -p "${safeDir}"`,
+    ...(item.requiresDb && safeDb
+      ? [
+          `mysql -u root -e "CREATE DATABASE IF NOT EXISTS \`${safeDb}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"`,
+        ]
+      : []),
+    cmd,
+    `echo "Installed ${sanitizeConfigLine(item.name)} at https://${safeDomain}"`,
+  ].join('\n');
+}
+
 export function generateDnsmasqConfig(state: StackState): string {
   const dns = state.services.find((s) => s.id === 'dns');
   const d = state.dnsSettings;
@@ -687,7 +888,9 @@ export function generateInstallScript(state: StackState): string {
     'nginx',
     'httpd',
     'php',
+    'composer',
     'node',
+    'python@3.15',
     'mysql@8.4',
     'dnsmasq',
     'openssl@3',
@@ -707,6 +910,8 @@ export function generateInstallScript(state: StackState): string {
           'fi',
           `brew install ${brewDeps.join(' ')}`,
           '# Optional pinned Node.js LTS lines (20-26): brew install node@24 node@22 (20.20.2 is EOL)',
+          '# Optional pinned Python lines (3.10-3.15): brew install python@3.14 python@3.13 python@3.12 python@3.11',
+          'corepack enable && corepack prepare yarn@4.19.0 --activate || true',
         ]
       : ['# Bundled binary mode: expects pre-packaged runtimes inside Contents/Resources.']),
     '',
@@ -787,6 +992,11 @@ export function generateAllBundleFiles(state: StackState): Record<string, string
     '.github/workflows/build-macos-dmg.yml': generateGitHubWorkflow(state.dmgConfig),
     'scripts/install-stack.sh': generateInstallScript(state),
     'scripts/setup-ssl.sh': generateSslScript(state),
+    'scripts/mysql-reset-root.sh': generateMysqlRootRecoveryScript(),
+    'scripts/setup-python.sh': generatePythonVenvScript(
+      state.services.find((s) => s.id === 'python')?.version ?? '3.15.3',
+      state.services.find((s) => s.id === 'python')?.dataPath ?? '/Users/dev/Sites/python-apps'
+    ),
     'configs/nginx.conf': generateNginxMainConfig(state),
     'configs/httpd.conf': generateApacheMainConfig(state),
     'configs/php.ini': generatePhpIni(state),
@@ -810,12 +1020,17 @@ export function generateAllBundleFiles(state: StackState): Record<string, string
         '--keep-in-foreground',
       ]),
     'README.md': generateBuilderReadme(state),
-    'CHANGELOG.md': `# Changelog\n\n## ${APP_VERSION}\n- Renamed project to ${APP_NAME} with seamless local state migration.\n- Updated runtime stack to Apache 2.4.72, Nginx 1.30.9 (stable), PHP 8.1–8.6, Node.js LTS 20–26 (26.15.1 LTS, 24.24.0 LTS, 22.24.0 LTS, 20.20.2 EOL), and MySQL 8.4.13 LTS.\n- Enforced macOS 12+ compliant 397-day TLS leaf certificate validity (Apple HT211025).\n- Added directive, XML, shell, and filename sanitization across all generated configs and LaunchAgents.\n- Configured ${state.vhosts.length} virtual host(s) targeting macOS ${state.dmgConfig.minMacOS}+ (${state.dmgConfig.architectures}).\n`,
+    'CHANGELOG.md': `# Changelog\n\n## ${APP_VERSION}\n- Renamed project to ${APP_NAME} with seamless local state migration.\n- Updated runtime stack to Apache 2.4.72, Nginx 1.30.9 (stable), PHP 8.1–8.6, Node.js LTS 20–26 (26.15.1 LTS, 24.24.0 LTS, 22.24.0 LTS, 20.20.2 EOL), Python 3.10–3.15 (3.15.3 default), Yarn 4.19.0 / npm 11.21.3, and MySQL 8.4.13 LTS.\n- Added MySQL Password Reset & root recovery script, native phpMyAdmin-style Data Explorer GUI, npm/Yarn package updater, and 1-click Apps & Frameworks installer (WordPress, Joomla, Drupal, AdminLTE, Laravel, Symfony, CodeIgniter, CakePHP, phpMyAdmin, Django, FastAPI, Flask).\n- Enforced macOS 12+ compliant 397-day TLS leaf certificate validity (Apple HT211025).\n- Configured ${state.vhosts.length} virtual host(s) targeting macOS ${state.dmgConfig.minMacOS}+ (${state.dmgConfig.architectures}).\n`,
   };
 
   for (const cert of state.certificates) {
     files[`configs/ssl/${sanitizeFilenameSegment(cert.commonName)}.cnf`] =
       generateOpenSslSanConfig(cert, state.rootCa);
+  }
+
+  for (const script of state.installedScripts) {
+    files[`scripts/install-${sanitizeFilenameSegment(script.domain)}.sh`] =
+      script.installScript;
   }
 
   return files;

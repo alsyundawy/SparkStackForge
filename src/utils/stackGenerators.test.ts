@@ -5,8 +5,12 @@ import {
   APP_VERSION,
   DEFAULT_STACK_STATE,
   NODE_LTS_OPTIONS,
+  NPM_VERSION,
   PHP_MAJOR_MINOR_OPTIONS,
+  PYTHON_VERSION_OPTIONS,
+  YARN_VERSION_OPTIONS,
 } from '../data/defaults';
+import { SCRIPT_CATALOG } from '../data/scriptCatalog';
 import {
   detectPortConflicts,
   validateAbsolutePath,
@@ -14,6 +18,8 @@ import {
   validateDbIdentifier,
   validateDnsValue,
   validateDomain,
+  validatePackageName,
+  validatePasswordStrength,
   validatePort,
 } from './validation';
 import {
@@ -23,10 +29,17 @@ import {
   generateDnsmasqConfig,
   generateLaunchdPlist,
   generateMysqlInitSql,
+  generateMysqlResetPasswordSql,
+  generateMysqlRootRecoveryScript,
   generateNginxMainConfig,
   generateNginxVhostConfig,
   generateOpenSslSanConfig,
+  generatePackageManagerCommand,
+  generatePythonVenvScript,
+  generateScriptInstallBash,
   generateSslScript,
+  generateTableExportCsv,
+  generateTableExportSql,
   generateUniversalDmgScript,
   sanitizeFilenameSegment,
   sanitizeXml,
@@ -207,4 +220,130 @@ test('generateAllBundleFiles includes core stack configs, v1.1.4 CHANGELOG, and 
   assert.match(nginxMain, /SparkStackForge 1\.1\.4/);
   assert.match(nginxMain, /app\.test/);
   assert.match(nginxMain, /server_tokens off;/);
+  assert.ok('scripts/mysql-reset-root.sh' in files);
+  assert.ok('scripts/setup-python.sh' in files);
+});
+
+test('Python 3.10-3.15 runtime and Yarn/npm metadata are configured cleanly', () => {
+  const python = DEFAULT_STACK_STATE.services.find((s) => s.id === 'python');
+  assert.ok(python);
+  assert.equal(python.version, '3.15.3');
+  assert.equal(python.port, 8000);
+  assert.deepEqual([...PYTHON_VERSION_OPTIONS], [
+    '3.15.3',
+    '3.14.11',
+    '3.13.18',
+    '3.12.16',
+    '3.11.18',
+    '3.10.22 (EOL)',
+  ]);
+  assert.deepEqual([...YARN_VERSION_OPTIONS], ['4.19.0', '1.22.22']);
+  assert.equal(NPM_VERSION, '11.21.3');
+});
+
+test('validatePackageName and validatePasswordStrength block unsafe inputs', () => {
+  assert.equal(validatePackageName('axios').valid, true);
+  assert.equal(validatePackageName('@types/node').valid, true);
+  assert.equal(validatePackageName('axios; rm -rf /').valid, false);
+  assert.equal(validatePackageName('UPPERCASE').valid, false);
+  assert.equal(validatePackageName('').valid, false);
+
+  assert.equal(validatePasswordStrength('S3cureLocal!Pass').valid, true);
+  assert.equal(validatePasswordStrength('short').valid, false);
+  assert.equal(validatePasswordStrength('has\nnewline123').valid, false);
+});
+
+test('MySQL reset SQL, root recovery script, and SQL/CSV exports are properly escaped', () => {
+  const resetSql = generateMysqlResetPasswordSql(
+    'root',
+    '127.0.0.1',
+    "P@ss'word\nDROP TABLE x;",
+    'caching_sha2_password'
+  );
+  assert.match(resetSql, /ALTER USER 'root'@'127\.0\.0\.1' IDENTIFIED WITH caching_sha2_password BY 'P@ss''wordDROP TABLE x;';/);
+  assert.match(resetSql, /FLUSH PRIVILEGES;/);
+
+  const recovery = generateMysqlRootRecoveryScript();
+  assert.match(recovery, /--skip-grant-tables --skip-networking/);
+  assert.match(recovery, /read -rsp/);
+  assert.match(recovery, /ALTER USER 'root'@'localhost'/);
+
+  const table = {
+    id: 'tbl-sec',
+    dbName: 'app_local',
+    name: 'notes',
+    engine: 'InnoDB' as const,
+    columns: [
+      { name: 'id', type: 'INT', nullable: false, key: 'PRI' as const },
+      { name: 'body', type: 'TEXT', nullable: true },
+    ],
+    rows: [
+      { id: 1, body: '=cmd|"/C calc"!A0' },
+      { id: 2, body: "O'Reilly, Inc." },
+    ],
+  };
+
+  const dumpSql = generateTableExportSql(table);
+  assert.match(dumpSql, /CREATE TABLE IF NOT EXISTS `app_local`\.`notes`/);
+  assert.match(dumpSql, /'O''Reilly, Inc\.'/);
+
+  const csv = generateTableExportCsv(table);
+  assert.match(csv, /"'=cmd\|""\/C calc""!A0"/);
+  assert.match(csv, /"O'Reilly, Inc\."/);
+});
+
+test('generatePackageManagerCommand and generatePythonVenvScript support npm, Yarn, and Python venv', () => {
+  const npmCmd = generatePackageManagerCommand(
+    { directory: '/Users/dev/Sites/api', packageManager: 'npm', yarnVersion: '4.19.0' },
+    'update',
+    'express'
+  );
+  assert.equal(npmCmd, 'cd "/Users/dev/Sites/api" && npm install express@latest');
+
+  const yarnCmd = generatePackageManagerCommand(
+    { directory: '/Users/dev/Sites/web', packageManager: 'yarn', yarnVersion: '4.19.0' },
+    'update-all'
+  );
+  assert.equal(yarnCmd, 'cd "/Users/dev/Sites/web" && yarn up');
+
+  const switchCmd = generatePackageManagerCommand(
+    { directory: '/Users/dev/Sites/web', packageManager: 'yarn', yarnVersion: '1.22.22' },
+    'switch-yarn'
+  );
+  assert.match(switchCmd, /corepack prepare yarn@1\.22\.22 --activate && yarn install/);
+
+  const pyScript = generatePythonVenvScript('3.15.3', '/Users/dev/Sites/py-api');
+  assert.match(pyScript, /python3\.15/);
+  assert.match(pyScript, /-m venv "\/Users\/dev\/Sites\/py-api\/\.venv"/);
+});
+
+test('SCRIPT_CATALOG covers AdminLTE, Joomla, WordPress, mainstream PHP frameworks, and phpMyAdmin', () => {
+  const ids = new Set(SCRIPT_CATALOG.map((item) => item.id));
+  for (const requiredId of [
+    'wordpress',
+    'joomla',
+    'drupal',
+    'adminlte',
+    'laravel',
+    'symfony',
+    'codeigniter',
+    'cakephp',
+    'phpmyadmin',
+    'django',
+    'fastapi',
+    'flask',
+  ]) {
+    assert.ok(ids.has(requiredId), `Missing catalog template: ${requiredId}`);
+  }
+
+  const wp = SCRIPT_CATALOG.find((i) => i.id === 'wordpress');
+  assert.ok(wp);
+  const wpBash = generateScriptInstallBash(wp, {
+    domain: 'blog.test',
+    directory: '/Users/dev/Sites/blog',
+    dbName: 'blog_local',
+    runtimeVersion: '8.6',
+  });
+  assert.match(wpBash, /CREATE DATABASE IF NOT EXISTS `blog_local`/);
+  assert.match(wpBash, /https:\/\/blog\.test/);
 });
