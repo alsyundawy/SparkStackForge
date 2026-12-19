@@ -214,7 +214,7 @@ export function MysqlView({
             MySQL server
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Version {mysqlService?.version ?? '8.4.13 LTS'} · Port{' '}
+            Version {mysqlService?.version ?? '9.7.4 LTS'} · Port{' '}
             <span className="font-mono tabular-nums">{mysqlService?.port ?? 3306}</span> ·{' '}
             {state.databases.length} database{state.databases.length === 1 ? '' : 's'}
           </p>

@@ -4,12 +4,15 @@ import {
   APP_NAME,
   APP_VERSION,
   DEFAULT_STACK_STATE,
+  MYSQL_VERSION_OPTIONS,
   NODE_LTS_OPTIONS,
   NPM_VERSION,
   PHP_MAJOR_MINOR_OPTIONS,
   PYTHON_VERSION_OPTIONS,
   YARN_VERSION_OPTIONS,
+  resolveServiceConfigPath,
 } from '../data/defaults';
+import { MODULAR_SERVICE_IDS } from '../types/stack';
 import { SCRIPT_CATALOG } from '../data/scriptCatalog';
 import {
   detectPortConflicts,
@@ -18,6 +21,7 @@ import {
   validateDbIdentifier,
   validateDnsValue,
   validateDomain,
+  validateGithubRepo,
   validatePackageName,
   validatePasswordStrength,
   validatePort,
@@ -25,22 +29,33 @@ import {
 import {
   MACOS_MAX_LEAF_CERT_DAYS,
   generateAllBundleFiles,
+  generateApachePkgWorkflow,
   generateApacheVhostConfig,
+  generateCiLintWorkflow,
+  generateCiSecurityWorkflow,
   generateDnsmasqConfig,
+  generateGitHubWorkflow,
+  generateInstallScript,
   generateLaunchdPlist,
+  generateMegaLinterConfig,
   generateMysqlInitSql,
+  generateMysqlPkgWorkflow,
   generateMysqlResetPasswordSql,
   generateMysqlRootRecoveryScript,
   generateNginxMainConfig,
+  generateNginxPkgWorkflow,
   generateNginxVhostConfig,
+  generateNodePkgWorkflow,
   generateOpenSslSanConfig,
   generatePackageManagerCommand,
+  generatePhpPkgWorkflow,
   generatePythonVenvScript,
   generateScriptInstallBash,
   generateSslScript,
   generateTableExportCsv,
   generateTableExportSql,
   generateUniversalDmgScript,
+  generateVerifyStagePkgsScript,
   sanitizeFilenameSegment,
   sanitizeXml,
 } from './stackGenerators';
@@ -60,7 +75,15 @@ test('SparkStackForge 1.1.4 branding and late-2026 runtime catalog are accurate'
 
   assert.equal(nginx?.version, '1.30.9');
   assert.equal(apache?.version, '2.4.72');
-  assert.equal(mysql?.version, '8.4.13 LTS');
+  assert.equal(mysql?.version, '9.7.4 LTS');
+  assert.deepEqual([...MYSQL_VERSION_OPTIONS], [
+    '9.7.4 LTS',
+    '9.7.2 LTS',
+    '8.4.13 LTS',
+    '8.0.46 (EOL)',
+    '5.7.44 (EOL)',
+  ]);
+  assert.equal(mysql?.availableVersions.length, 5);
   assert.equal(node?.version, '26.15.1 LTS');
   assert.deepEqual([...NODE_LTS_OPTIONS], [
     '26.15.1 LTS',
@@ -346,4 +369,218 @@ test('SCRIPT_CATALOG covers AdminLTE, Joomla, WordPress, mainstream PHP framewor
   });
   assert.match(wpBash, /CREATE DATABASE IF NOT EXISTS `blog_local`/);
   assert.match(wpBash, /https:\/\/blog\.test/);
+});
+
+test('validateGithubRepo accepts valid owner/repo slugs and blocks unsafe inputs', () => {
+  assert.equal(validateGithubRepo('sparkstackforge/sparkstackforge').valid, true);
+  assert.equal(validateGithubRepo('acme-org/web_stack.mac').valid, true);
+  assert.equal(validateGithubRepo('').valid, false);
+  assert.equal(validateGithubRepo('just-one-segment').valid, false);
+  assert.equal(validateGithubRepo('owner/repo/extra').valid, false);
+  assert.equal(validateGithubRepo('owner/../evil').valid, false);
+  assert.equal(validateGithubRepo('owner/repo\nrm -rf /').valid, false);
+  assert.equal(validateGithubRepo('owner/repo;whoami').valid, false);
+});
+
+test('modular runtime services default to native and resolve source-specific config paths', () => {
+  assert.deepEqual([...MODULAR_SERVICE_IDS], ['apache', 'nginx', 'php', 'mysql', 'node']);
+  for (const id of MODULAR_SERVICE_IDS) {
+    const svc = DEFAULT_STACK_STATE.services.find((s) => s.id === id);
+    assert.ok(svc, `Missing modular service: ${id}`);
+    assert.equal(svc.source, 'native');
+  }
+
+  assert.equal(
+    resolveServiceConfigPath('nginx', '1.30.9', 'brew'),
+    '/opt/homebrew/etc/nginx/nginx.conf'
+  );
+  assert.equal(
+    resolveServiceConfigPath('nginx', '1.30.9', 'github-pkg'),
+    '/opt/sparkstackforge/etc/nginx/nginx.conf'
+  );
+  assert.equal(
+    resolveServiceConfigPath('php', '8.4.29', 'github-pkg'),
+    '/opt/sparkstackforge/etc/php/8.4/php.ini'
+  );
+  assert.equal(
+    resolveServiceConfigPath('php', '8.6.1', 'brew'),
+    '/opt/homebrew/etc/php/8.6/php.ini'
+  );
+  assert.equal(
+    resolveServiceConfigPath('mysql', '8.4.13 LTS', 'native'),
+    '/Applications/SparkStackForge.app/Contents/Resources/etc/mysql/my.cnf'
+  );
+});
+
+test('generateInstallScript handles mixed native, Homebrew, and GitHub PKG sources safely', () => {
+  const mixedState = {
+    ...DEFAULT_STACK_STATE,
+    services: DEFAULT_STACK_STATE.services.map((s) => {
+      if (s.id === 'nginx') return { ...s, source: 'brew' as const };
+      if (s.id === 'php') return { ...s, source: 'github-pkg' as const };
+      if (s.id === 'apache') return { ...s, source: 'native' as const };
+      if (s.id === 'mysql') return { ...s, source: 'github-pkg' as const };
+      if (s.id === 'node') return { ...s, source: 'brew' as const };
+      return s;
+    }),
+  };
+
+  const script = generateInstallScript(mixedState);
+  assert.match(script, /brew install nginx node/);
+  assert.match(script, /install_github_pkg "sparkstackforge-php-8\.6\.\*-\*-\$\{ARCH\}\.pkg"/);
+  assert.match(script, /install_github_pkg "sparkstackforge-mysql-9\.7\.4-\*-\$\{ARCH\}\.pkg"/);
+  assert.match(script, /# Native bundled components: apache/);
+  assert.match(script, /trap 'rm -rf "\$\{tmpdir\}"' EXIT/);
+
+  const legacy57Recovery = generateMysqlRootRecoveryScript('5.7.44 (EOL)');
+  assert.match(legacy57Recovery, /mysql_native_password/);
+  const modern97Recovery = generateMysqlRootRecoveryScript('9.7.4 LTS');
+  assert.match(modern97Recovery, /brew services start mysql@9\.7/);
+});
+
+test('generateUniversalDmgScript toggles modular .pkg embedding cleanly', () => {
+  const withPkgs = generateUniversalDmgScript({
+    ...DEFAULT_STACK_STATE.dmgConfig,
+    bundleModularPkgs: true,
+  });
+  assert.match(withPkgs, /Contents\/Resources\/packages/);
+  assert.match(withPkgs, /MANIFEST\.sha256/);
+
+  const withoutPkgs = generateUniversalDmgScript({
+    ...DEFAULT_STACK_STATE.dmgConfig,
+    bundleModularPkgs: false,
+  });
+  assert.doesNotMatch(withoutPkgs, /Contents\/Resources\/packages/);
+});
+
+test('all 6 GitHub Actions workflow generators enforce macOS 15, least privilege, and safe inputs', () => {
+  const workflows = {
+    dmg: generateGitHubWorkflow(DEFAULT_STACK_STATE.dmgConfig),
+    apache: generateApachePkgWorkflow(DEFAULT_STACK_STATE.dmgConfig),
+    nginx: generateNginxPkgWorkflow(DEFAULT_STACK_STATE.dmgConfig),
+    php: generatePhpPkgWorkflow(DEFAULT_STACK_STATE.dmgConfig),
+    mysql: generateMysqlPkgWorkflow(DEFAULT_STACK_STATE.dmgConfig),
+    node: generateNodePkgWorkflow(DEFAULT_STACK_STATE.dmgConfig),
+  };
+
+  for (const [name, yml] of Object.entries(workflows)) {
+    assert.match(yml, /permissions:\n  contents: read/, `${name} missing least-privilege permissions`);
+    assert.match(yml, /macos-15/, `${name} must use active macos-15 runner`);
+    assert.doesNotMatch(yml, /macos-14/, `${name} must not reference deprecated macos-14 runner`);
+    const lines = yml.split('\n');
+    let runIndent: number | null = null;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const indent = line.search(/\S/);
+      if (runIndent !== null && indent <= runIndent && !/^(run:)/.test(trimmed)) {
+        runIndent = null;
+      }
+      const runMatch = /^(\s*)run:\s*(.*)$/.exec(line);
+      if (runMatch) {
+        const inline = runMatch[2];
+        assert.doesNotMatch(
+          inline,
+          /\$\{\{\s*inputs\./,
+          `${name} must not interpolate inputs directly inside run:`
+        );
+        runIndent = inline.startsWith('|') || inline.startsWith('>') ? runMatch[1].length : null;
+        continue;
+      }
+      if (runIndent !== null) {
+        assert.doesNotMatch(
+          line,
+          /\$\{\{\s*inputs\./,
+          `${name} must not interpolate inputs directly inside run: block`
+        );
+      }
+    }
+  }
+
+  for (const pkgName of ['apache', 'nginx', 'php', 'mysql', 'node'] as const) {
+    assert.match(workflows[pkgName], /workflow_call:/, `${pkgName} must support workflow_call`);
+    assert.match(workflows[pkgName], /macos-15-intel/, `${pkgName} must build x86_64 on macos-15-intel`);
+  }
+
+  for (const branch of ['8.6', '8.5', '8.4', '8.3', '8.2', '8.1']) {
+    assert.match(workflows.php, new RegExp(`"branch": "${branch}"`));
+  }
+  assert.match(workflows.php, /fromJSON\(needs\.prepare\.outputs\.php_matrix\)/);
+  assert.doesNotMatch(workflows.php, /if:.*matrix\.php\.branch/);
+
+  for (const major of ['26', '24', '22', '20']) {
+    assert.match(workflows.node, new RegExp(`"major": "${major}"`));
+  }
+  assert.match(workflows.node, /fromJSON\(needs\.prepare\.outputs\.node_matrix\)/);
+  assert.doesNotMatch(workflows.node, /if:.*matrix\.node\.major/);
+
+  const verifyScript = generateVerifyStagePkgsScript();
+  assert.match(verifyScript, /set -euo pipefail/);
+  assert.match(verifyScript, /if \[\[ ! -d "\$\{RAW_DIR\}" \]\]/);
+  assert.match(verifyScript, /MANIFEST\.sha256/);
+
+  const allWorkflows = {
+    ...workflows,
+    ciLint: generateCiLintWorkflow(),
+    ciSecurity: generateCiSecurityWorkflow(),
+  };
+  for (const [name, yml] of Object.entries(allWorkflows)) {
+    assert.doesNotMatch(yml, /actions\/checkout@v[1-6]\b/, `${name} must use checkout@v7`);
+    assert.doesNotMatch(yml, /actions\/upload-artifact@v[1-6]\b/, `${name} must use upload-artifact@v7`);
+    assert.doesNotMatch(yml, /actions\/download-artifact@v[1-7]\b/, `${name} must use download-artifact@v8`);
+    assert.doesNotMatch(yml, /softprops\/action-gh-release@v[1-2]\b/, `${name} must use action-gh-release@v3`);
+    assert.doesNotMatch(yml, /github\/codeql-action\/(init|analyze)@v[1-3]\b/, `${name} must use codeql-action@v4`);
+  }
+
+  assert.match(workflows.mysql, /mysql@9\.7/);
+  assert.match(workflows.mysql, /mysql@8\.4/);
+  assert.match(workflows.mysql, /mysql@8\.0/);
+  assert.match(allWorkflows.ciLint, /oxsecurity\/megalinter@v10/);
+  assert.match(allWorkflows.ciLint, /megalinter-ci_light:v10/);
+  assert.match(allWorkflows.ciLint, /ACTIONLINT_VERSION: "1\.7\.12"/);
+  assert.match(allWorkflows.ciSecurity, /zizmorcore\/zizmor-action@v0\.9\.0/);
+  assert.match(allWorkflows.ciSecurity, /gitleaks\/gitleaks-action@v3/);
+  assert.match(allWorkflows.ciSecurity, /github\/codeql-action\/init@v4/);
+  assert.match(allWorkflows.ciSecurity, /actions\/dependency-review-action@v5/);
+
+  const megaCfg = generateMegaLinterConfig();
+  assert.match(megaCfg, /- JAVA/);
+  assert.match(megaCfg, /- CPP/);
+  assert.match(megaCfg, /ACTION_ACTIONLINT/);
+});
+
+test('generateAllBundleFiles exports all 8 workflows, MegaLinter config, verify script, and source-aware LaunchAgents', () => {
+  const mixedState = {
+    ...DEFAULT_STACK_STATE,
+    services: DEFAULT_STACK_STATE.services.map((s) => {
+      if (s.id === 'nginx') return { ...s, source: 'github-pkg' as const };
+      if (s.id === 'mysql') return { ...s, source: 'brew' as const };
+      return s;
+    }),
+  };
+
+  const files = generateAllBundleFiles(mixedState);
+  for (const expectedPath of [
+    '.mega-linter.yml',
+    '.github/workflows/build-macos-dmg.yml',
+    '.github/workflows/build-pkg-apache.yml',
+    '.github/workflows/build-pkg-nginx.yml',
+    '.github/workflows/build-pkg-php.yml',
+    '.github/workflows/build-pkg-mysql.yml',
+    '.github/workflows/build-pkg-nodejs.yml',
+    '.github/workflows/ci-lint.yml',
+    '.github/workflows/ci-security.yml',
+    'scripts/verify-and-stage-pkgs.sh',
+  ]) {
+    assert.ok(expectedPath in files, `Missing bundle file: ${expectedPath}`);
+  }
+
+  assert.match(
+    files['launchd/com.sparkstackforge.macos.nginx.plist'],
+    /\/opt\/sparkstackforge\/nginx-1\.30\.9\/sbin\/nginx/
+  );
+  assert.match(
+    files['launchd/com.sparkstackforge.macos.mysql.plist'],
+    /\/opt\/homebrew\/opt\/mysql@9\.7\/bin\/mysqld_safe/
+  );
 });

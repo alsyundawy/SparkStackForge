@@ -10,6 +10,16 @@ export type ServiceId =
 
 export type ServiceStatus = 'running' | 'stopped' | 'error';
 
+export type RuntimeSource = 'native' | 'brew' | 'github-pkg';
+
+export const MODULAR_SERVICE_IDS: readonly ServiceId[] = [
+  'apache',
+  'nginx',
+  'php',
+  'mysql',
+  'node',
+] as const;
+
 export type WebEngine = 'apache' | 'nginx' | 'proxy';
 
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT';
@@ -20,6 +30,7 @@ export type CertStatus = 'valid' | 'expiring' | 'revoked';
 
 export type NavSection =
   | 'overview'
+  | 'telemetry'
   | 'vhosts'
   | 'apps'
   | 'dns'
@@ -36,6 +47,7 @@ export interface StackService {
   status: ServiceStatus;
   version: string;
   availableVersions: string[];
+  source?: RuntimeSource;
   port: number;
   sslPort?: number;
   autoStart: boolean;
@@ -189,6 +201,8 @@ export interface DmgBuildConfig {
   notarize: boolean;
   compression: 'UDZO' | 'ULFO' | 'UDBZ';
   includeHomebrewFallback: boolean;
+  bundleModularPkgs: boolean;
+  githubRepo: string;
   installLaunchAgents: boolean;
   defaultTld: string;
   rootPath: string;

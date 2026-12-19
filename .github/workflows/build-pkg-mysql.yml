@@ -1,0 +1,71 @@
+name: Build Modular MySQL 5.7-9.7 PKGs
+
+on:
+  workflow_call:
+    inputs:
+      mysql_formula:
+        description: "MySQL version line (9.7 LTS default, 8.4 LTS, 8.0 EOL, or 5.7.44 EOL legacy note)"
+        type: string
+        required: false
+        default: "mysql@9.7"
+  workflow_dispatch:
+    inputs:
+      mysql_formula:
+        description: "MySQL version line (9.7 LTS default, 8.4 LTS, 8.0 EOL)"
+        type: choice
+        options: ["mysql@9.7", "mysql@8.4", "mysql@8.0"]
+        default: "mysql@9.7"
+
+permissions:
+  contents: read
+
+env:
+  MIN_MACOS: "12.0"
+  PKG_PREFIX_BASE: "/opt/sparkstackforge"
+
+jobs:
+  build-mysql:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install & package MySQL (5.7–9.7) into modular PKG
+        env:
+          MYSQL_FORMULA: ${{ inputs.mysql_formula || 'mysql@9.7' }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          # Note: MySQL 5.7.44 (EOL Oct 2023) is removed from Homebrew core;
+          # provide legacy archive tarballs separately if 5.7 compatibility is required.
+          brew install "${MYSQL_FORMULA}"
+          SRC_PREFIX="$(brew --prefix "${MYSQL_FORMULA}")"
+          MYSQL_VER="$(brew list --versions "${MYSQL_FORMULA}" | awk '{print $2}' | sed 's/_.*//')"
+          WORKDIR="$(mktemp -d)"
+          trap 'rm -rf "${WORKDIR}"' EXIT
+
+          DEST="${WORKDIR}/pkgroot${PKG_PREFIX_BASE}/mysql-${MYSQL_VER}"
+          mkdir -p "${DEST}"
+          # Copy binaries & support files without overwriting user datadirs
+          rsync -a --exclude="var/" "${SRC_PREFIX}/" "${DEST}/"
+
+          mkdir -p "${GITHUB_WORKSPACE}/out"
+          PKG_FILE="${GITHUB_WORKSPACE}/out/sparkstackforge-mysql-${MYSQL_VER}-macOS${MIN_MACOS}+-${TARGET_ARCH}.pkg"
+          pkgbuild \
+            --root "${WORKDIR}/pkgroot" \
+            --identifier "com.sparkstackforge.macos.pkg.mysql.${MYSQL_VER}" \
+            --version "${MYSQL_VER}" \
+            --install-location "/" \
+            "${PKG_FILE}"
+          (cd "${GITHUB_WORKSPACE}/out" && shasum -a 256 "$(basename "${PKG_FILE}")" > "$(basename "${PKG_FILE}").sha256")
+
+      - name: Upload MySQL PKG artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-pkg-${{ matrix.arch }}
+          path: out/*.pkg*

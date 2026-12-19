@@ -6,12 +6,15 @@ import {
   Terminal,
 } from 'lucide-react';
 import { useState } from 'react';
-import type {
-  NavSection,
-  PortConflict,
-  ServiceId,
-  StackService,
-  StackState,
+import { RUNTIME_SOURCE_OPTIONS } from '../data/defaults';
+import {
+  MODULAR_SERVICE_IDS,
+  type NavSection,
+  type PortConflict,
+  type RuntimeSource,
+  type ServiceId,
+  type StackService,
+  type StackState,
 } from '../types/stack';
 
 interface OverviewViewProps {
@@ -20,6 +23,7 @@ interface OverviewViewProps {
   onToggleService: (id: ServiceId) => void;
   onRestartService: (id: ServiceId) => void;
   onChangeServiceVersion: (id: ServiceId, version: string) => void;
+  onChangeServiceSource: (id: ServiceId, source: RuntimeSource) => void;
   onChangeServicePort: (id: ServiceId, port: number) => void;
   onToggleAutoStart: (id: ServiceId) => void;
   onUpdatePhpSettings: (patch: Partial<StackState['phpSettings']>) => void;
@@ -34,6 +38,7 @@ export function OverviewView({
   onToggleService,
   onRestartService,
   onChangeServiceVersion,
+  onChangeServiceSource,
   onChangeServicePort,
   onToggleAutoStart,
   onUpdatePhpSettings,
@@ -186,10 +191,15 @@ export function OverviewView({
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
             Stack memory usage
           </p>
-          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+          <button
+            type="button"
+            onClick={() => onNavigate('telemetry')}
+            className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 hover:text-[#0A66D6] dark:text-slate-100 dark:hover:text-blue-400 transition-colors"
+            title="Open telemetry & diagnostics"
+          >
             {totalMemory}
             <span className="text-sm font-normal text-slate-400"> MB</span>
-          </p>
+          </button>
         </div>
       </section>
 
@@ -200,10 +210,11 @@ export function OverviewView({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#12151B] text-xs font-medium text-slate-500 dark:text-slate-400">
+              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#12151B] text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
                 <th className="py-3 px-5">Service</th>
                 <th className="py-3 px-4">State</th>
                 <th className="py-3 px-4">Version</th>
+                <th className="py-3 px-4">Source</th>
                 <th className="py-3 px-4 text-right">Port</th>
                 <th className="py-3 px-4 text-right">Memory</th>
                 <th className="py-3 px-4">Auto-start</th>
@@ -277,6 +288,38 @@ export function OverviewView({
                           </option>
                         ))}
                       </select>
+                    </td>
+                    <td
+                      className="py-2.5 px-4 whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {MODULAR_SERVICE_IDS.includes(service.id) ? (
+                        <select
+                          aria-label={`Source for ${service.name}`}
+                          value={service.source ?? 'native'}
+                          onChange={(e) =>
+                            onChangeServiceSource(
+                              service.id,
+                              e.target.value as RuntimeSource
+                            )
+                          }
+                          className="w-[126px] font-mono text-xs bg-transparent border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1 text-slate-700 dark:text-slate-200"
+                        >
+                          {RUNTIME_SOURCE_OPTIONS.map((opt) => (
+                            <option
+                              key={opt.value}
+                              value={opt.value}
+                              className="bg-white dark:bg-[#171A21]"
+                            >
+                              {opt.shortLabel}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="text-xs text-slate-400 dark:text-slate-500">
+                          —
+                        </span>
+                      )}
                     </td>
                     <td
                       className="py-2.5 px-4 text-right font-mono text-xs tabular-nums whitespace-nowrap"

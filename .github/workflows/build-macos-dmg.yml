@@ -1,0 +1,131 @@
+name: Build macOS Universal DMG (with Modular PKGs)
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_modular_pkgs:
+        description: "Bundle pre-built modular .pkg files inside the DMG"
+        type: boolean
+        default: true
+      pkg_release_tag:
+        description: "GitHub Release tag containing modular .pkg assets (leave blank for latest)"
+        type: string
+        required: false
+        default: ""
+      build_missing_pkgs:
+        description: "Run reusable modular PKG builders before assembling DMG"
+        type: boolean
+        default: false
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  APP_NAME: "SparkStackForge"
+  APP_VERSION: "1.1.4"
+  MIN_MACOS: "12.0"
+  SOURCE_REPO: "sparkstackforge/sparkstackforge"
+
+jobs:
+  pkg-apache:
+    if: ${{ inputs.build_missing_pkgs == true }}
+    uses: ./.github/workflows/build-pkg-apache.yml
+    permissions:
+      contents: read
+
+  pkg-nginx:
+    if: ${{ inputs.build_missing_pkgs == true }}
+    uses: ./.github/workflows/build-pkg-nginx.yml
+    permissions:
+      contents: read
+
+  pkg-php:
+    if: ${{ inputs.build_missing_pkgs == true }}
+    uses: ./.github/workflows/build-pkg-php.yml
+    permissions:
+      contents: read
+
+  pkg-mysql:
+    if: ${{ inputs.build_missing_pkgs == true }}
+    uses: ./.github/workflows/build-pkg-mysql.yml
+    permissions:
+      contents: read
+
+  pkg-nodejs:
+    if: ${{ inputs.build_missing_pkgs == true }}
+    uses: ./.github/workflows/build-pkg-nodejs.yml
+    permissions:
+      contents: read
+
+  build-dmg:
+    needs: [pkg-apache, pkg-nginx, pkg-php, pkg-mysql, pkg-nodejs]
+    if: always() && (needs.pkg-apache.result == 'success' || needs.pkg-apache.result == 'skipped') && (needs.pkg-nginx.result == 'success' || needs.pkg-nginx.result == 'skipped') && (needs.pkg-php.result == 'success' || needs.pkg-php.result == 'skipped') && (needs.pkg-mysql.result == 'success' || needs.pkg-mysql.result == 'skipped') && (needs.pkg-nodejs.result == 'success' || needs.pkg-nodejs.result == 'skipped')
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify Xcode & Swift toolchain
+        run: xcodebuild -version && swift --version
+
+      - name: Download modular PKG artifacts from current run (when built)
+        if: ${{ inputs.build_missing_pkgs == true }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: "*-pkg-*"
+          path: raw-pkgs
+          merge-multiple: false
+
+      - name: Fetch pre-built modular PKGs from GitHub Releases
+        if: ${{ (github.event_name == 'push' || inputs.include_modular_pkgs == true) && inputs.build_missing_pkgs != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PKG_RELEASE_TAG: ${{ inputs.pkg_release_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p raw-pkgs
+          if [[ -n "${PKG_RELEASE_TAG}" ]]; then
+            gh release download "${PKG_RELEASE_TAG}" --repo "${SOURCE_REPO}" --pattern "*.pkg*" --dir raw-pkgs --clobber || echo "No matching .pkg assets on tag ${PKG_RELEASE_TAG}"
+          else
+            gh release download --repo "${SOURCE_REPO}" --pattern "*.pkg*" --dir raw-pkgs --clobber || echo "No pre-built .pkg release assets published yet"
+          fi
+
+      - name: Verify checksums & stage modular PKGs
+        if: ${{ github.event_name == 'push' || inputs.include_modular_pkgs == true }}
+        run: |
+          chmod +x scripts/verify-and-stage-pkgs.sh
+          ./scripts/verify-and-stage-pkgs.sh raw-pkgs packages
+
+      - name: Build Universal DMG (arm64 + x86_64)
+        run: chmod +x build-universal-dmg.sh && ./build-universal-dmg.sh
+
+      - name: Upload DMG & checksum artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: SparkStackForge-1.1.4-macOS12.0+-universal
+          path: |
+            dist/*.dmg*
+            packages/MANIFEST.sha256
+          if-no-files-found: warn
+
+  publish-release:
+    needs: [build-dmg]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download DMG artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: SparkStackForge-1.1.4-macOS12.0+-universal
+          path: release-assets
+      - name: Attach DMG to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: release-assets/*
+          generate_release_notes: true

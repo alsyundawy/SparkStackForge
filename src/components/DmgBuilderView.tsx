@@ -4,14 +4,29 @@ import { APP_ICON_PATH, APP_NAME } from '../data/defaults';
 import type { DmgBuildConfig, StackState } from '../types/stack';
 import { exportUniversalDmgBundleZip } from '../utils/dmgExporter';
 import {
+  generateApachePkgWorkflow,
   generateBuilderReadme,
+  generateCiLintWorkflow,
+  generateCiSecurityWorkflow,
   generateGitHubWorkflow,
   generateInstallScript,
+  generateMegaLinterConfig,
+  generateMysqlPkgWorkflow,
+  generateNginxPkgWorkflow,
+  generateNodePkgWorkflow,
   generatePackageSwift,
+  generatePhpPkgWorkflow,
   generateSwiftAppShell,
   generateUniversalDmgScript,
+  generateVerifyStagePkgsScript,
 } from '../utils/stackGenerators';
-import { validateAbsolutePath, validateBundleId } from '../utils/validation';
+import {
+  validateAbsolutePath,
+  validateBundleId,
+  validateGithubRepo,
+} from '../utils/validation';
+import { MODULAR_SERVICE_IDS } from '../types/stack';
+import { RUNTIME_SOURCE_OPTIONS } from '../data/defaults';
 import { CodeBlock } from './CodeBlock';
 
 interface DmgBuilderViewProps {
@@ -19,7 +34,22 @@ interface DmgBuilderViewProps {
   onUpdateConfig: (patch: Partial<DmgBuildConfig>) => void;
 }
 
-type ScriptTab = 'dmg' | 'swiftpkg' | 'swiftapp' | 'gha' | 'install' | 'readme';
+type ScriptTab =
+  | 'dmg'
+  | 'gha'
+  | 'pkg-apache'
+  | 'pkg-nginx'
+  | 'pkg-php'
+  | 'pkg-mysql'
+  | 'pkg-node'
+  | 'ci-lint'
+  | 'ci-security'
+  | 'megalinter'
+  | 'verify-pkgs'
+  | 'install'
+  | 'swiftpkg'
+  | 'swiftapp'
+  | 'readme';
 
 export function DmgBuilderView({ state, onUpdateConfig }: DmgBuilderViewProps) {
   const { dmgConfig } = state;
@@ -43,6 +73,11 @@ export function DmgBuilderView({ state, onUpdateConfig }: DmgBuilderViewProps) {
       setErrorMessage(pathCheck.error ?? 'Invalid default Sites directory.');
       return;
     }
+    const repoCheck = validateGithubRepo(dmgConfig.githubRepo);
+    if (!repoCheck.valid) {
+      setErrorMessage(repoCheck.error ?? 'Invalid GitHub repository.');
+      return;
+    }
 
     setExporting(true);
     try {
@@ -61,6 +96,61 @@ export function DmgBuilderView({ state, onUpdateConfig }: DmgBuilderViewProps) {
       filename: 'build-universal-dmg.sh',
       content: generateUniversalDmgScript(dmgConfig),
     },
+    gha: {
+      title: '.github/workflows/build-macos-dmg.yml',
+      filename: 'build-macos-dmg.yml',
+      content: generateGitHubWorkflow(dmgConfig),
+    },
+    'pkg-apache': {
+      title: '.github/workflows/build-pkg-apache.yml',
+      filename: 'build-pkg-apache.yml',
+      content: generateApachePkgWorkflow(dmgConfig),
+    },
+    'pkg-nginx': {
+      title: '.github/workflows/build-pkg-nginx.yml',
+      filename: 'build-pkg-nginx.yml',
+      content: generateNginxPkgWorkflow(dmgConfig),
+    },
+    'pkg-php': {
+      title: '.github/workflows/build-pkg-php.yml',
+      filename: 'build-pkg-php.yml',
+      content: generatePhpPkgWorkflow(dmgConfig),
+    },
+    'pkg-mysql': {
+      title: '.github/workflows/build-pkg-mysql.yml',
+      filename: 'build-pkg-mysql.yml',
+      content: generateMysqlPkgWorkflow(dmgConfig),
+    },
+    'pkg-node': {
+      title: '.github/workflows/build-pkg-nodejs.yml',
+      filename: 'build-pkg-nodejs.yml',
+      content: generateNodePkgWorkflow(dmgConfig),
+    },
+    'ci-lint': {
+      title: '.github/workflows/ci-lint.yml',
+      filename: 'ci-lint.yml',
+      content: generateCiLintWorkflow(),
+    },
+    'ci-security': {
+      title: '.github/workflows/ci-security.yml',
+      filename: 'ci-security.yml',
+      content: generateCiSecurityWorkflow(),
+    },
+    megalinter: {
+      title: '.mega-linter.yml',
+      filename: '.mega-linter.yml',
+      content: generateMegaLinterConfig(),
+    },
+    'verify-pkgs': {
+      title: 'scripts/verify-and-stage-pkgs.sh',
+      filename: 'verify-and-stage-pkgs.sh',
+      content: generateVerifyStagePkgsScript(),
+    },
+    install: {
+      title: 'scripts/install-stack.sh',
+      filename: 'install-stack.sh',
+      content: generateInstallScript(state),
+    },
     swiftpkg: {
       title: 'Package.swift',
       filename: 'Package.swift',
@@ -71,22 +161,16 @@ export function DmgBuilderView({ state, onUpdateConfig }: DmgBuilderViewProps) {
       filename: `${safeName}App.swift`,
       content: generateSwiftAppShell(state),
     },
-    gha: {
-      title: '.github/workflows/build-macos-dmg.yml',
-      filename: 'build-macos-dmg.yml',
-      content: generateGitHubWorkflow(dmgConfig),
-    },
-    install: {
-      title: 'scripts/install-stack.sh',
-      filename: 'install-stack.sh',
-      content: generateInstallScript(state),
-    },
     readme: {
       title: 'README.md',
       filename: 'README.md',
       content: generateBuilderReadme(state),
     },
   };
+
+  const modularServices = state.services.filter((s) =>
+    MODULAR_SERVICE_IDS.includes(s.id)
+  );
 
   return (
     <div className="space-y-6">
@@ -96,7 +180,7 @@ export function DmgBuilderView({ state, onUpdateConfig }: DmgBuilderViewProps) {
             Universal DMG builder
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Package Apache, Nginx, PHP 8.1–8.6, Node.js LTS 20–26, Python 3.10–3.15, Yarn/npm, MySQL 8.4 LTS, Apps &amp; Frameworks, DNS, SSL, and virtual hosts into a macOS {dmgConfig.minMacOS}+ Universal installer bundle.
+            Package Apache, Nginx, PHP 8.1–8.6, Node.js LTS 20–26, Python 3.10–3.15, Yarn/npm, MySQL 5.7–9.7 (9.7 LTS), Apps &amp; Frameworks, DNS, SSL, and CI lint/security workflows into a macOS {dmgConfig.minMacOS}+ Universal installer bundle.
           </p>
         </div>
         <button
@@ -174,7 +258,7 @@ export function DmgBuilderView({ state, onUpdateConfig }: DmgBuilderViewProps) {
             </p>
           </div>
           <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-            Final <span className="font-mono">.dmg</span> signing and packaging require macOS 12+ (or the included GitHub Actions <span className="font-mono">macos-14</span> workflow).
+            Final <span className="font-mono">.dmg</span> signing and modular <span className="font-mono">.pkg</span> builds run on macOS 12+ or GitHub Actions <span className="font-mono">macos-15</span> / <span className="font-mono">macos-15-intel</span> runners.
           </div>
         </div>
 
@@ -307,7 +391,31 @@ export function DmgBuilderView({ state, onUpdateConfig }: DmgBuilderViewProps) {
             />
           </label>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-sm">
+          <label className="block text-sm">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              GitHub repository (for modular PKG downloads &amp; DMG runner)
+            </span>
+            <input
+              type="text"
+              value={dmgConfig.githubRepo}
+              onChange={(e) => onUpdateConfig({ githubRepo: e.target.value })}
+              placeholder="sparkstackforge/sparkstackforge"
+              className="mt-1.5 w-full px-3 py-2 font-mono text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#12151B] text-slate-900 dark:text-slate-100"
+            />
+          </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-sm">
+            <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={dmgConfig.bundleModularPkgs}
+                onChange={(e) =>
+                  onUpdateConfig({ bundleModularPkgs: e.target.checked })
+                }
+                className="h-4 w-4 accent-[#0A66D6]"
+              />
+              Bundle modular .pkg files
+            </label>
             <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
               <input
                 type="checkbox"
@@ -340,22 +448,58 @@ export function DmgBuilderView({ state, onUpdateConfig }: DmgBuilderViewProps) {
               Homebrew fallback
             </label>
           </div>
+
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Active modular runtime sources (change per service in Services view)
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+              {modularServices.map((svc) => {
+                const srcLabel =
+                  RUNTIME_SOURCE_OPTIONS.find(
+                    (opt) => opt.value === (svc.source ?? 'native')
+                  )?.shortLabel ?? 'Native';
+                return (
+                  <div
+                    key={svc.id}
+                    className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#12151B] px-2.5 py-2 text-xs"
+                  >
+                    <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                      {svc.id.toUpperCase()}
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {srcLabel}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
 
       <section className="space-y-3">
         <div
           role="tablist"
-          aria-label="Build script preview"
+          aria-label="Build script and GitHub Actions workflow preview"
           className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800/80"
         >
           {(
             [
               ['dmg', 'build-universal-dmg.sh'],
+              ['gha', 'DMG Runner YAML'],
+              ['pkg-apache', 'Apache PKG'],
+              ['pkg-nginx', 'Nginx PKG'],
+              ['pkg-php', 'PHP 8.1–8.6 PKG'],
+              ['pkg-mysql', 'MySQL PKG'],
+              ['pkg-node', 'Node.js PKG'],
+              ['ci-lint', 'CI Lint & MegaLinter'],
+              ['ci-security', 'CI Security'],
+              ['megalinter', '.mega-linter.yml'],
+              ['verify-pkgs', 'verify-pkgs.sh'],
+              ['install', 'install-stack.sh'],
               ['swiftpkg', 'Package.swift'],
               ['swiftapp', 'SwiftUI App'],
-              ['gha', 'GitHub Actions'],
-              ['install', 'install-stack.sh'],
               ['readme', 'README.md'],
             ] as const
           ).map(([id, label]) => (

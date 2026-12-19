@@ -1,0 +1,75 @@
+name: Build Modular Nginx PKG
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      nginx_version:
+        description: "Nginx version (1.30.9 stable default)"
+        type: choice
+        options: ["1.30.9", "1.31.11", "1.28.4"]
+        default: "1.30.9"
+
+permissions:
+  contents: read
+
+env:
+  MIN_MACOS: "12.0"
+  PKG_PREFIX_BASE: "/opt/sparkstackforge"
+
+jobs:
+  build-nginx:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install build dependencies
+        run: brew install pcre2 openssl@3 zlib curl
+
+      - name: Download & compile Nginx
+        env:
+          NGINX_VERSION: ${{ inputs.nginx_version || '1.30.9' }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          export MACOSX_DEPLOYMENT_TARGET="${MIN_MACOS}"
+          PREFIX="${PKG_PREFIX_BASE}/nginx-${NGINX_VERSION}"
+          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          PCRE2_PREFIX="$(brew --prefix pcre2)"
+          WORKDIR="$(mktemp -d)"
+          trap 'rm -rf "${WORKDIR}"' EXIT
+
+          curl -fsSL -o "${WORKDIR}/nginx.tar.gz" "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz"
+          tar -xzf "${WORKDIR}/nginx.tar.gz" -C "${WORKDIR}"
+          cd "${WORKDIR}/nginx-${NGINX_VERSION}"
+          ./configure \
+            --prefix="${PREFIX}" \
+            --conf-path="${PKG_PREFIX_BASE}/etc/nginx/nginx.conf" \
+            --with-http_ssl_module --with-http_v2_module --with-http_gzip_static_module --with-http_stub_status_module \
+            --with-cc-opt="-I${OPENSSL_PREFIX}/include -I${PCRE2_PREFIX}/include" \
+            --with-ld-opt="-L${OPENSSL_PREFIX}/lib -L${PCRE2_PREFIX}/lib"
+          make -j"$(sysctl -n hw.ncpu)"
+          mkdir -p "${WORKDIR}/pkgroot"
+          make install DESTDIR="${WORKDIR}/pkgroot"
+
+          mkdir -p "${GITHUB_WORKSPACE}/out"
+          PKG_FILE="${GITHUB_WORKSPACE}/out/sparkstackforge-nginx-${NGINX_VERSION}-macOS${MIN_MACOS}+-${TARGET_ARCH}.pkg"
+          pkgbuild \
+            --root "${WORKDIR}/pkgroot" \
+            --identifier "com.sparkstackforge.macos.pkg.nginx.${NGINX_VERSION}" \
+            --version "${NGINX_VERSION}" \
+            --install-location "/" \
+            "${PKG_FILE}"
+          (cd "${GITHUB_WORKSPACE}/out" && shasum -a 256 "$(basename "${PKG_FILE}")" > "$(basename "${PKG_FILE}").sha256")
+
+      - name: Upload Nginx PKG artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nginx-pkg-${{ matrix.arch }}
+          path: out/*.pkg*

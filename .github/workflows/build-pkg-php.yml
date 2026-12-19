@@ -1,0 +1,109 @@
+name: Build Modular PHP 8.1-8.6 PKGs
+
+on:
+  workflow_call:
+    inputs:
+      php_branch:
+        description: "PHP branch to build (all builds 8.1 through 8.6)"
+        type: string
+        required: false
+        default: "all"
+  workflow_dispatch:
+    inputs:
+      php_branch:
+        description: "PHP branch to build (all builds 8.1 through 8.6)"
+        type: choice
+        options: ["all", "8.6", "8.5", "8.4", "8.3", "8.2", "8.1"]
+        default: "all"
+
+permissions:
+  contents: read
+
+env:
+  MIN_MACOS: "12.0"
+  PKG_PREFIX_BASE: "/opt/sparkstackforge"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      php_matrix: ${{ steps.filter.outputs.matrix }}
+    steps:
+      - name: Select PHP branches for matrix
+        id: filter
+        env:
+          PHP_BRANCH: ${{ inputs.php_branch || 'all' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          all_items = [
+            {"branch": "8.6", "version": "8.6.1"},
+            {"branch": "8.5", "version": "8.5.14"},
+            {"branch": "8.4", "version": "8.4.29"},
+            {"branch": "8.3", "version": "8.3.38"},
+            {"branch": "8.2", "version": "8.2.37"},
+            {"branch": "8.1", "version": "8.1.34"},
+          ]
+          want = os.environ.get("PHP_BRANCH", "all").strip() or "all"
+          selected = all_items if want == "all" else [x for x in all_items if x["branch"] == want]
+          if not selected:
+              raise SystemExit(f"Unsupported php_branch: {want}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"matrix={json.dumps(selected)}\n")
+          PY
+
+  build-php:
+    needs: [prepare]
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ${{ fromJSON(needs.prepare.outputs.php_matrix) }}
+        runner:
+          - { os: "macos-15", arch: "arm64" }
+          - { os: "macos-15-intel", arch: "x86_64" }
+    runs-on: ${{ matrix.runner.os }}
+    steps:
+      - name: Install build dependencies
+        run: brew install autoconf automake bison pkg-config re2c openssl@3 icu4c libzip oniguruma curl libxml2 sqlite
+
+      - name: Download & compile PHP-FPM + CLI
+        env:
+          PHP_BRANCH: ${{ matrix.php.branch }}
+          PHP_VERSION: ${{ matrix.php.version }}
+          TARGET_ARCH: ${{ matrix.runner.arch }}
+        run: |
+          set -euo pipefail
+          export MACOSX_DEPLOYMENT_TARGET="${MIN_MACOS}"
+          PREFIX="${PKG_PREFIX_BASE}/php/${PHP_BRANCH}"
+          export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix icu4c)/lib/pkgconfig:$(brew --prefix libzip)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig:$(brew --prefix oniguruma)/lib/pkgconfig:$(brew --prefix libxml2)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          WORKDIR="$(mktemp -d)"
+          trap 'rm -rf "${WORKDIR}"' EXIT
+
+          curl -fsSL -o "${WORKDIR}/php.tar.gz" "https://www.php.net/distributions/php-${PHP_VERSION}.tar.gz"
+          tar -xzf "${WORKDIR}/php.tar.gz" -C "${WORKDIR}"
+          cd "${WORKDIR}/php-${PHP_VERSION}"
+          ./configure \
+            --prefix="${PREFIX}" \
+            --with-config-file-path="${PKG_PREFIX_BASE}/etc/php/${PHP_BRANCH}" \
+            --enable-fpm --with-fpm-user=nobody --with-fpm-group=staff \
+            --enable-mbstring --enable-intl --enable-bcmath --enable-opcache --enable-soap \
+            --with-openssl --with-curl --with-zip --with-zlib --with-mysqli --with-pdo-mysql=mysqlnd
+          make -j"$(sysctl -n hw.ncpu)"
+          mkdir -p "${WORKDIR}/pkgroot"
+          make install INSTALL_ROOT="${WORKDIR}/pkgroot"
+
+          mkdir -p "${GITHUB_WORKSPACE}/out"
+          PKG_FILE="${GITHUB_WORKSPACE}/out/sparkstackforge-php-${PHP_VERSION}-macOS${MIN_MACOS}+-${TARGET_ARCH}.pkg"
+          pkgbuild \
+            --root "${WORKDIR}/pkgroot" \
+            --identifier "com.sparkstackforge.macos.pkg.php.${PHP_BRANCH}" \
+            --version "${PHP_VERSION}" \
+            --install-location "/" \
+            "${PKG_FILE}"
+          (cd "${GITHUB_WORKSPACE}/out" && shasum -a 256 "$(basename "${PKG_FILE}")" > "$(basename "${PKG_FILE}").sha256")
+
+      - name: Upload PHP PKG artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: php-${{ matrix.php.branch }}-pkg-${{ matrix.runner.arch }}
+          path: out/*.pkg*

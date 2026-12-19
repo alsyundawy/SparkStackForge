@@ -1,4 +1,66 @@
-import type { StackState } from '../types/stack';
+import type { RuntimeSource, ServiceId, StackState } from '../types/stack';
+
+export const RUNTIME_SOURCE_OPTIONS: ReadonlyArray<{
+  value: RuntimeSource;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    value: 'native',
+    label: 'Native (Bundled)',
+    shortLabel: 'Native',
+    description: 'Uses pre-bundled binaries inside SparkStackForge.app/Contents/Resources',
+  },
+  {
+    value: 'brew',
+    label: 'Homebrew',
+    shortLabel: 'Homebrew',
+    description: 'Installs and runs from /opt/homebrew (Apple Silicon) or /usr/local (Intel)',
+  },
+  {
+    value: 'github-pkg',
+    label: 'GitHub PKG',
+    shortLabel: 'GitHub PKG',
+    description: 'Uses modular .pkg built via GitHub Actions under /opt/sparkstackforge',
+  },
+];
+
+export function resolveServiceConfigPath(
+  id: ServiceId,
+  version: string,
+  source: RuntimeSource = 'native'
+): string {
+  const phpBranch = version.match(/^(\d+\.\d+)/)?.[1] ?? '8.6';
+  const map: Partial<Record<ServiceId, Record<RuntimeSource, string>>> = {
+    nginx: {
+      native: `/Applications/${APP_NAME}.app/Contents/Resources/etc/nginx/nginx.conf`,
+      brew: '/opt/homebrew/etc/nginx/nginx.conf',
+      'github-pkg': '/opt/sparkstackforge/etc/nginx/nginx.conf',
+    },
+    apache: {
+      native: `/Applications/${APP_NAME}.app/Contents/Resources/etc/httpd/httpd.conf`,
+      brew: '/opt/homebrew/etc/httpd/httpd.conf',
+      'github-pkg': '/opt/sparkstackforge/etc/httpd/httpd.conf',
+    },
+    php: {
+      native: `/Applications/${APP_NAME}.app/Contents/Resources/etc/php/${phpBranch}/php.ini`,
+      brew: `/opt/homebrew/etc/php/${phpBranch}/php.ini`,
+      'github-pkg': `/opt/sparkstackforge/etc/php/${phpBranch}/php.ini`,
+    },
+    mysql: {
+      native: `/Applications/${APP_NAME}.app/Contents/Resources/etc/mysql/my.cnf`,
+      brew: '/opt/homebrew/etc/my.cnf',
+      'github-pkg': '/opt/sparkstackforge/etc/mysql/my.cnf',
+    },
+    node: {
+      native: `/Applications/${APP_NAME}.app/Contents/Resources/etc/node/runtime.json`,
+      brew: '/opt/homebrew/etc/node/runtime.json',
+      'github-pkg': '/opt/sparkstackforge/etc/node/runtime.json',
+    },
+  };
+  return map[id]?.[source] ?? `/Applications/${APP_NAME}.app/Contents/Resources/etc/${id}`;
+}
 
 export const APP_NAME = 'SparkStackForge';
 export const APP_VERSION = '1.1.4';
@@ -57,6 +119,28 @@ export const PYTHON_VERSION_OPTIONS = [
 export const YARN_VERSION_OPTIONS = ['4.19.0', '1.22.22'] as const;
 export const NPM_VERSION = '11.21.3';
 
+/**
+ * Verified MySQL 5.7–9.7 release lines as of December 2026 (dev.mysql.com / Oracle):
+ * - 9.7.4 LTS     — Latest LTS (Oct 2026, active Premier Support)
+ * - 9.7.2 LTS     — Previous 9.7 LTS maintenance release (Jul 2026)
+ * - 8.4.13 LTS    — Active LTS branch (widely deployed bridge release)
+ * - 8.0.46 (EOL)  — Final MySQL 8.0 release (EOL Apr 2026, legacy only)
+ * - 5.7.44 (EOL)  — Final MySQL 5.7 release (EOL Oct 2023, legacy archive only)
+ */
+export const MYSQL_VERSION_OPTIONS = [
+  '9.7.4 LTS',
+  '9.7.2 LTS',
+  '8.4.13 LTS',
+  '8.0.46 (EOL)',
+  '5.7.44 (EOL)',
+] as const;
+
+export const MYSQL_LEGACY_VERSION_MAP: Record<string, string> = {
+  '8.4.12 LTS': '8.4.13 LTS',
+  '8.0.45': '8.0.46 (EOL)',
+  '5.7': '5.7.44 (EOL)',
+};
+
 export const DEFAULT_STACK_STATE: StackState = {
   services: [
     {
@@ -66,6 +150,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       status: 'running',
       version: '1.30.9',
       availableVersions: ['1.30.9', '1.31.11', '1.28.4'],
+      source: 'native',
       port: 80,
       sslPort: 443,
       autoStart: true,
@@ -88,6 +173,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       status: 'stopped',
       version: '2.4.72',
       availableVersions: ['2.4.72', '2.4.66'],
+      source: 'native',
       port: 8080,
       sslPort: 8443,
       autoStart: false,
@@ -108,6 +194,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       status: 'running',
       version: '8.6.1',
       availableVersions: ['8.6.1', '8.5.14', '8.4.29', '8.3.38', '8.2.37', '8.1.34'],
+      source: 'native',
       port: 9000,
       autoStart: true,
       pid: 4195,
@@ -128,6 +215,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       status: 'running',
       version: '26.15.1 LTS',
       availableVersions: [...NODE_LTS_OPTIONS],
+      source: 'native',
       port: 3001,
       autoStart: true,
       pid: 4312,
@@ -163,10 +251,11 @@ export const DEFAULT_STACK_STATE: StackState = {
     {
       id: 'mysql',
       name: 'MySQL Server',
-      subtitle: 'Latest InnoDB Long-Term Support database',
+      subtitle: 'MySQL 5.7–9.7 (9.7 LTS default & 8.4 LTS)',
       status: 'running',
-      version: '8.4.13 LTS',
-      availableVersions: ['8.4.13 LTS', '8.4.12 LTS', '8.0.45'],
+      version: '9.7.4 LTS',
+      availableVersions: [...MYSQL_VERSION_OPTIONS],
+      source: 'native',
       port: 3306,
       autoStart: true,
       pid: 4251,
@@ -175,7 +264,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       configPath: '/Applications/SparkStackForge.app/Contents/Resources/etc/mysql/my.cnf',
       dataPath: '/Users/dev/Library/Application Support/SparkStackForge/mysql',
       logLines: [
-        '2026-12-19T08:14:03.112Z 0 [System] mysqld 8.4.13 LTS starting as process 4251',
+        '2026-12-19T08:14:03.112Z 0 [System] mysqld 9.7.4 LTS starting as process 4251',
         '2026-12-19T08:14:04.008Z 0 [System] InnoDB initialization complete (buffer pool 256MB)',
         '2026-12-19T08:14:04.220Z 0 [System] ready for connections. Port: 3306, socket: mysql.sock',
       ],
@@ -569,6 +658,8 @@ export const DEFAULT_STACK_STATE: StackState = {
     notarize: false,
     compression: 'UDZO',
     includeHomebrewFallback: true,
+    bundleModularPkgs: true,
+    githubRepo: 'sparkstackforge/sparkstackforge',
     installLaunchAgents: true,
     defaultTld: 'test',
     rootPath: '/Users/dev/Sites',

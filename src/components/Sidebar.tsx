@@ -1,4 +1,5 @@
 import {
+  Activity,
   Cpu,
   Database,
   FileCode2,
@@ -20,6 +21,7 @@ interface SidebarProps {
   counts: {
     runningServices: number;
     totalServices: number;
+    telemetryAlerts: number;
     vhosts: number;
     apps: number;
     dns: number;
@@ -37,6 +39,7 @@ const NAV_ITEMS: Array<{
   icon: ComponentType<{ className?: string }>;
 }> = [
   { id: 'overview', label: 'Services', icon: LayoutGrid },
+  { id: 'telemetry', label: 'Telemetry', icon: Activity },
   { id: 'vhosts', label: 'Virtual Hosts', icon: Globe },
   { id: 'apps', label: 'Apps & Scripts', icon: Package },
   { id: 'dns', label: 'DNS Resolver', icon: Network },
@@ -58,6 +61,8 @@ export function Sidebar({
     switch (id) {
       case 'overview':
         return `${counts.runningServices}/${counts.totalServices}`;
+      case 'telemetry':
+        return counts.telemetryAlerts > 0 ? String(counts.telemetryAlerts) : null;
       case 'vhosts':
         return String(counts.vhosts);
       case 'apps':

@@ -4,28 +4,51 @@
  */
 
 import { HardDriveDownload, Menu, Moon, RotateCcw, Sun } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppsCatalogView } from './components/AppsCatalogView';
-import { ConfigsView } from './components/ConfigsView';
-import { DmgBuilderView } from './components/DmgBuilderView';
-import { DnsView } from './components/DnsView';
-import { MysqlView } from './components/MysqlView';
-import { NodeAppsView } from './components/NodeAppsView';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { OverviewView } from './components/OverviewView';
 import { Sidebar } from './components/Sidebar';
-import { SslView } from './components/SslView';
-import { VhostsView } from './components/VhostsView';
+
+const AppsCatalogView = lazy(() =>
+  import('./components/AppsCatalogView').then((m) => ({ default: m.AppsCatalogView }))
+);
+const ConfigsView = lazy(() =>
+  import('./components/ConfigsView').then((m) => ({ default: m.ConfigsView }))
+);
+const DmgBuilderView = lazy(() =>
+  import('./components/DmgBuilderView').then((m) => ({ default: m.DmgBuilderView }))
+);
+const DnsView = lazy(() =>
+  import('./components/DnsView').then((m) => ({ default: m.DnsView }))
+);
+const MysqlView = lazy(() =>
+  import('./components/MysqlView').then((m) => ({ default: m.MysqlView }))
+);
+const NodeAppsView = lazy(() =>
+  import('./components/NodeAppsView').then((m) => ({ default: m.NodeAppsView }))
+);
+const SslView = lazy(() =>
+  import('./components/SslView').then((m) => ({ default: m.SslView }))
+);
+const TelemetryView = lazy(() =>
+  import('./components/TelemetryView').then((m) => ({ default: m.TelemetryView }))
+);
+const VhostsView = lazy(() =>
+  import('./components/VhostsView').then((m) => ({ default: m.VhostsView }))
+);
 import {
   APP_NAME,
   APP_VERSION,
   DEFAULT_STACK_STATE,
   LEGACY_STORAGE_KEY,
+  MYSQL_LEGACY_VERSION_MAP,
   NODE_LEGACY_VERSION_MAP,
   STORAGE_KEY,
   YARN_VERSION_OPTIONS,
+  resolveServiceConfigPath,
 } from './data/defaults';
-import type {
-  DnsRecord,
+import {
+  MODULAR_SERVICE_IDS,
+  type DnsRecord,
   DmgBuildConfig,
   InstalledScript,
   MysqlColumn,
@@ -36,16 +59,19 @@ import type {
   NodeApp,
   NodePackageItem,
   PackageManager,
+  RuntimeSource,
   ServiceId,
   SslCertificate,
   StackState,
   VirtualHost,
 } from './types/stack';
 import { MACOS_MAX_LEAF_CERT_DAYS } from './utils/stackGenerators';
+import { computeStackTelemetry } from './utils/telemetry';
 import { detectPortConflicts } from './utils/validation';
 
 const SECTION_TITLES: Record<NavSection, string> = {
   overview: 'Services',
+  telemetry: 'Telemetry',
   vhosts: 'Virtual Hosts',
   apps: 'Apps & Frameworks',
   dns: 'DNS Resolver',
@@ -78,18 +104,31 @@ function loadInitialState(): StackState {
         return defSvc;
       }
       const mappedVersion =
-        defSvc.id === 'node' ? migrateNodeVersion(saved.version) : saved.version;
+        defSvc.id === 'node'
+          ? migrateNodeVersion(saved.version)
+          : defSvc.id === 'mysql'
+            ? (MYSQL_LEGACY_VERSION_MAP[saved.version] ?? saved.version)
+            : saved.version;
       const keepVersion = defSvc.availableVersions.includes(mappedVersion)
         ? mappedVersion
         : defSvc.version;
-      const nextConfigPath = saved.configPath?.includes('/StackForge.app/')
-        ? saved.configPath.replace('/StackForge.app/', `/${APP_NAME}.app/`)
-        : saved.configPath?.includes('/Application Support/StackForge/')
-          ? saved.configPath.replace(
-              '/Application Support/StackForge/',
-              `/Application Support/${APP_NAME}/`
-            )
-          : defSvc.configPath;
+      const validSources: RuntimeSource[] = ['native', 'brew', 'github-pkg'];
+      const isModular = MODULAR_SERVICE_IDS.includes(defSvc.id);
+      const savedSource =
+        isModular && saved.source && validSources.includes(saved.source)
+          ? saved.source
+          : defSvc.source;
+      const nextConfigPath =
+        isModular && savedSource
+          ? resolveServiceConfigPath(defSvc.id, keepVersion, savedSource)
+          : saved.configPath?.includes('/StackForge.app/')
+            ? saved.configPath.replace('/StackForge.app/', `/${APP_NAME}.app/`)
+            : saved.configPath?.includes('/Application Support/StackForge/')
+              ? saved.configPath.replace(
+                  '/Application Support/StackForge/',
+                  `/Application Support/${APP_NAME}/`
+                )
+              : defSvc.configPath;
       const nextDataPath = saved.dataPath?.includes('/Application Support/StackForge/')
         ? saved.dataPath.replace(
             '/Application Support/StackForge/',
@@ -101,6 +140,7 @@ function loadInitialState(): StackState {
         ...saved,
         subtitle: defSvc.subtitle,
         version: keepVersion,
+        source: savedSource,
         availableVersions: defSvc.availableVersions,
         configPath: nextConfigPath ?? defSvc.configPath,
         dataPath: nextDataPath,
@@ -155,6 +195,14 @@ function loadInitialState(): StackState {
         !savedDmg?.volumeName || savedDmg.volumeName === 'StackForge Universal'
           ? DEFAULT_STACK_STATE.dmgConfig.volumeName
           : savedDmg.volumeName,
+      bundleModularPkgs:
+        typeof savedDmg?.bundleModularPkgs === 'boolean'
+          ? savedDmg.bundleModularPkgs
+          : DEFAULT_STACK_STATE.dmgConfig.bundleModularPkgs,
+      githubRepo:
+        typeof savedDmg?.githubRepo === 'string' && savedDmg.githubRepo.trim()
+          ? savedDmg.githubRepo
+          : DEFAULT_STACK_STATE.dmgConfig.githubRepo,
       version: APP_VERSION,
     };
     return {
@@ -224,6 +272,11 @@ export default function App() {
   const conflicts = useMemo(
     () => detectPortConflicts(state.services, state.nodeApps),
     [state.services, state.nodeApps]
+  );
+
+  const telemetryAlerts = useMemo(
+    () => computeStackTelemetry(state, conflicts).alerts.length,
+    [state, conflicts]
   );
 
   const sslDir =
@@ -297,9 +350,36 @@ export default function App() {
           ? {
               ...s,
               version,
+              configPath: MODULAR_SERVICE_IDS.includes(id)
+                ? resolveServiceConfigPath(id, version, s.source ?? 'native')
+                : s.configPath,
               logLines: [
                 ...s.logLines.slice(-11),
                 `${nowStamp()} [${s.id}] Switched active binary version to ${version}`,
+              ],
+            }
+          : s
+      ),
+    }));
+  }
+
+  function handleChangeServiceSource(id: ServiceId, source: RuntimeSource) {
+    const sourceLabels: Record<RuntimeSource, string> = {
+      native: 'Native (Bundled)',
+      brew: 'Homebrew',
+      'github-pkg': 'GitHub PKG',
+    };
+    setState((prev) => ({
+      ...prev,
+      services: prev.services.map((s) =>
+        s.id === id
+          ? {
+              ...s,
+              source,
+              configPath: resolveServiceConfigPath(id, s.version, source),
+              logLines: [
+                ...s.logLines.slice(-11),
+                `${nowStamp()} [${s.id}] Switched runtime source to ${sourceLabels[source]}`,
               ],
             }
           : s
@@ -340,7 +420,7 @@ export default function App() {
       services: prev.services.map((s) => ({
         ...s,
         status: 'running',
-        pid: s.id === 'ssl' ? null : s.pid ?? 4500,
+        pid: s.id === 'ssl' ? null : s.pid ?? allocatePid(),
         memoryMb:
           s.memoryMb > 0
             ? s.memoryMb
@@ -850,6 +930,7 @@ export default function App() {
         counts={{
           runningServices,
           totalServices: state.services.length,
+          telemetryAlerts,
           vhosts: state.vhosts.length,
           apps: state.installedScripts.length,
           dns: state.dnsRecords.length,
@@ -923,6 +1004,7 @@ export default function App() {
               onToggleService={handleToggleService}
               onRestartService={handleRestartService}
               onChangeServiceVersion={handleChangeServiceVersion}
+              onChangeServiceSource={handleChangeServiceSource}
               onChangeServicePort={handleChangeServicePort}
               onToggleAutoStart={handleToggleAutoStart}
               onUpdatePhpSettings={(patch) =>
@@ -937,113 +1019,136 @@ export default function App() {
             />
           )}
 
-          {activeSection === 'vhosts' && (
-            <VhostsView
-              vhosts={state.vhosts}
-              sslDir={sslDir}
-              defaultTld={state.dnsSettings.tld}
-              onSaveVhost={handleSaveVhost}
-              onToggleVhost={handleToggleVhost}
-              onDeleteVhost={handleDeleteVhost}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div
+                aria-busy="true"
+                aria-label="Loading view"
+                className="space-y-4"
+              >
+                <div className="h-8 w-56 rounded-lg bg-slate-200/70 dark:bg-slate-800/70" />
+                <div className="h-24 w-full rounded-xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-slate-800" />
+                <div className="h-64 w-full rounded-xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-slate-800" />
+              </div>
+            }
+          >
+            {activeSection === 'telemetry' && (
+              <TelemetryView
+                state={state}
+                conflicts={conflicts}
+                darkMode={darkMode}
+                onNavigate={setActiveSection}
+              />
+            )}
 
-          {activeSection === 'apps' && (
-            <AppsCatalogView
-              installed={state.installedScripts}
-              defaultTld={state.dnsSettings.tld}
-              defaultRootPath={state.dmgConfig.rootPath}
-              onInstallScript={handleInstallScript}
-              onUninstallScript={handleUninstallScript}
-            />
-          )}
+            {activeSection === 'vhosts' && (
+              <VhostsView
+                vhosts={state.vhosts}
+                sslDir={sslDir}
+                defaultTld={state.dnsSettings.tld}
+                onSaveVhost={handleSaveVhost}
+                onToggleVhost={handleToggleVhost}
+                onDeleteVhost={handleDeleteVhost}
+              />
+            )}
 
-          {activeSection === 'dns' && (
-            <DnsView
-              state={state}
-              onAddRecord={handleAddDnsRecord}
-              onToggleRecord={handleToggleDnsRecord}
-              onDeleteRecord={handleDeleteDnsRecord}
-              onUpdateSettings={(patch) =>
-                setState((prev) => ({
-                  ...prev,
-                  dnsSettings: { ...prev.dnsSettings, ...patch },
-                }))
-              }
-            />
-          )}
+            {activeSection === 'apps' && (
+              <AppsCatalogView
+                installed={state.installedScripts}
+                defaultTld={state.dnsSettings.tld}
+                defaultRootPath={state.dmgConfig.rootPath}
+                onInstallScript={handleInstallScript}
+                onUninstallScript={handleUninstallScript}
+              />
+            )}
 
-          {activeSection === 'ssl' && (
-            <SslView
-              state={state}
-              onIssueCert={handleIssueCert}
-              onRenewCert={handleRenewCert}
-              onRevokeCert={handleRevokeCert}
-              onDeleteCert={handleDeleteCert}
-              onToggleRootTrust={() =>
-                setState((prev) => ({
-                  ...prev,
-                  rootCa: {
-                    ...prev.rootCa,
-                    trustedInSystemKeychain: !prev.rootCa.trustedInSystemKeychain,
-                  },
-                }))
-              }
-            />
-          )}
+            {activeSection === 'dns' && (
+              <DnsView
+                state={state}
+                onAddRecord={handleAddDnsRecord}
+                onToggleRecord={handleToggleDnsRecord}
+                onDeleteRecord={handleDeleteDnsRecord}
+                onUpdateSettings={(patch) =>
+                  setState((prev) => ({
+                    ...prev,
+                    dnsSettings: { ...prev.dnsSettings, ...patch },
+                  }))
+                }
+              />
+            )}
 
-          {activeSection === 'node' && (
-            <NodeAppsView
-              apps={state.nodeApps}
-              defaultTld={state.dnsSettings.tld}
-              onAddApp={handleAddNodeApp}
-              onToggleApp={handleToggleNodeApp}
-              onRestartApp={handleRestartNodeApp}
-              onDeleteApp={handleDeleteNodeApp}
-              onChangePackageManager={handleChangePackageManager}
-              onAddPackage={handleAddPackage}
-              onUpdatePackage={handleUpdatePackage}
-              onUpdateAllPackages={handleUpdateAllPackages}
-              onRemovePackage={handleRemovePackage}
-            />
-          )}
+            {activeSection === 'ssl' && (
+              <SslView
+                state={state}
+                onIssueCert={handleIssueCert}
+                onRenewCert={handleRenewCert}
+                onRevokeCert={handleRevokeCert}
+                onDeleteCert={handleDeleteCert}
+                onToggleRootTrust={() =>
+                  setState((prev) => ({
+                    ...prev,
+                    rootCa: {
+                      ...prev.rootCa,
+                      trustedInSystemKeychain: !prev.rootCa.trustedInSystemKeychain,
+                    },
+                  }))
+                }
+              />
+            )}
 
-          {activeSection === 'mysql' && (
-            <MysqlView
-              state={state}
-              onAddDatabase={handleAddDatabase}
-              onDeleteDatabase={handleDeleteDatabase}
-              onAddUser={handleAddUser}
-              onResetUserPassword={handleResetUserPassword}
-              onDeleteUser={handleDeleteUser}
-              onUpdateSettings={(patch) =>
-                setState((prev) => ({
-                  ...prev,
-                  mysqlSettings: { ...prev.mysqlSettings, ...patch },
-                }))
-              }
-              onCreateTable={handleCreateTable}
-              onDeleteTable={handleDeleteTable}
-              onAddColumn={handleAddColumn}
-              onInsertRow={handleInsertRow}
-              onUpdateRow={handleUpdateRow}
-              onDeleteRow={handleDeleteRow}
-            />
-          )}
+            {activeSection === 'node' && (
+              <NodeAppsView
+                apps={state.nodeApps}
+                defaultTld={state.dnsSettings.tld}
+                onAddApp={handleAddNodeApp}
+                onToggleApp={handleToggleNodeApp}
+                onRestartApp={handleRestartNodeApp}
+                onDeleteApp={handleDeleteNodeApp}
+                onChangePackageManager={handleChangePackageManager}
+                onAddPackage={handleAddPackage}
+                onUpdatePackage={handleUpdatePackage}
+                onUpdateAllPackages={handleUpdateAllPackages}
+                onRemovePackage={handleRemovePackage}
+              />
+            )}
 
-          {activeSection === 'configs' && <ConfigsView state={state} />}
+            {activeSection === 'mysql' && (
+              <MysqlView
+                state={state}
+                onAddDatabase={handleAddDatabase}
+                onDeleteDatabase={handleDeleteDatabase}
+                onAddUser={handleAddUser}
+                onResetUserPassword={handleResetUserPassword}
+                onDeleteUser={handleDeleteUser}
+                onUpdateSettings={(patch) =>
+                  setState((prev) => ({
+                    ...prev,
+                    mysqlSettings: { ...prev.mysqlSettings, ...patch },
+                  }))
+                }
+                onCreateTable={handleCreateTable}
+                onDeleteTable={handleDeleteTable}
+                onAddColumn={handleAddColumn}
+                onInsertRow={handleInsertRow}
+                onUpdateRow={handleUpdateRow}
+                onDeleteRow={handleDeleteRow}
+              />
+            )}
 
-          {activeSection === 'dmg' && (
-            <DmgBuilderView
-              state={state}
-              onUpdateConfig={(patch: Partial<DmgBuildConfig>) =>
-                setState((prev) => ({
-                  ...prev,
-                  dmgConfig: { ...prev.dmgConfig, ...patch },
-                }))
-              }
-            />
-          )}
+            {activeSection === 'configs' && <ConfigsView state={state} />}
+
+            {activeSection === 'dmg' && (
+              <DmgBuilderView
+                state={state}
+                onUpdateConfig={(patch: Partial<DmgBuildConfig>) =>
+                  setState((prev) => ({
+                    ...prev,
+                    dmgConfig: { ...prev.dmgConfig, ...patch },
+                  }))
+                }
+              />
+            )}
+          </Suspense>
         </main>
       </div>
     </div>

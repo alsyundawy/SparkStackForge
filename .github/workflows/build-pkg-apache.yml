@@ -1,0 +1,80 @@
+name: Build Modular Apache PKG
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      apache_version:
+        description: "Apache HTTP Server version"
+        type: choice
+        options: ["2.4.72", "2.4.66"]
+        default: "2.4.72"
+
+permissions:
+  contents: read
+
+env:
+  MIN_MACOS: "12.0"
+  PKG_PREFIX_BASE: "/opt/sparkstackforge"
+
+jobs:
+  build-apache:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install build dependencies
+        run: brew install apr apr-util pcre2 openssl@3 nghttp2 curl
+
+      - name: Download, verify & compile Apache HTTP Server
+        env:
+          APACHE_VERSION: ${{ inputs.apache_version || '2.4.72' }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          export MACOSX_DEPLOYMENT_TARGET="${MIN_MACOS}"
+          PREFIX="${PKG_PREFIX_BASE}/apache-${APACHE_VERSION}"
+          WORKDIR="$(mktemp -d)"
+          trap 'rm -rf "${WORKDIR}"' EXIT
+
+          URL="https://www.apache.org/dist/httpd/httpd-${APACHE_VERSION}.tar.gz"
+          curl -fsSL -o "${WORKDIR}/httpd.tar.gz" "${URL}"
+          curl -fsSL -o "${WORKDIR}/httpd.tar.gz.sha256" "${URL}.sha256"
+          EXPECTED="$(awk '{print $1}' "${WORKDIR}/httpd.tar.gz.sha256")"
+          echo "${EXPECTED}  ${WORKDIR}/httpd.tar.gz" | shasum -a 256 -c -
+
+          tar -xzf "${WORKDIR}/httpd.tar.gz" -C "${WORKDIR}"
+          cd "${WORKDIR}/httpd-${APACHE_VERSION}"
+          ./configure \
+            --prefix="${PREFIX}" \
+            --enable-so --enable-ssl --enable-http2 --enable-rewrite --enable-proxy --enable-proxy-fcgi --enable-headers --enable-deflate \
+            --with-apr="$(brew --prefix apr)" \
+            --with-apr-util="$(brew --prefix apr-util)" \
+            --with-pcre="$(brew --prefix pcre2)" \
+            --with-ssl="$(brew --prefix openssl@3)" \
+            --with-nghttp2="$(brew --prefix nghttp2)"
+          make -j"$(sysctl -n hw.ncpu)"
+          mkdir -p "${WORKDIR}/pkgroot"
+          make install DESTDIR="${WORKDIR}/pkgroot"
+
+          mkdir -p "${GITHUB_WORKSPACE}/out"
+          PKG_FILE="${GITHUB_WORKSPACE}/out/sparkstackforge-apache-${APACHE_VERSION}-macOS${MIN_MACOS}+-${TARGET_ARCH}.pkg"
+          pkgbuild \
+            --root "${WORKDIR}/pkgroot" \
+            --identifier "com.sparkstackforge.macos.pkg.apache.${APACHE_VERSION}" \
+            --version "${APACHE_VERSION}" \
+            --install-location "/" \
+            "${PKG_FILE}"
+          (cd "${GITHUB_WORKSPACE}/out" && shasum -a 256 "$(basename "${PKG_FILE}")" > "$(basename "${PKG_FILE}").sha256")
+
+      - name: Upload Apache PKG artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: apache-pkg-${{ matrix.arch }}
+          path: out/*.pkg*

@@ -1,0 +1,26 @@
+# Lightweight MegaLinter v10 configuration (excludes heavy Java/C++/Rust/Go linters)
+APPLY_FIXES: none
+PARALLEL: true
+PRINT_ALPACA: false
+SHOW_ELAPSED_TIME: true
+DISABLE:
+  - JAVA
+  - CPP
+  - C
+  - CSHARP
+  - GO
+  - RUST
+  - RUBY
+  - KOTLIN
+  - SCALA
+ENABLE_LINTERS:
+  - ACTION_ACTIONLINT
+  - BASH_EXEC
+  - BASH_SHELLCHECK
+  - JSON_JSONLINT
+  - MARKDOWN_MARKDOWNLINT
+  - REPOSITORY_GITLEAKS
+  - YAML_YAMLLINT
+FILTER_REGEX_EXCLUDE: "(node_modules/|dist/|\.playwright-cli/)"
+BASH_SHELLCHECK_ARGUMENTS: "--severity=warning"
+FAIL_ON_MISSING_CONFIG: false

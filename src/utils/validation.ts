@@ -115,6 +115,25 @@ export function validateBundleId(bundleId: string): ValidationResult {
   return { valid: true };
 }
 
+const GITHUB_REPO_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
+
+export function validateGithubRepo(repo: string): ValidationResult {
+  if (UNSAFE_CONTROL_CHARS.test(repo)) {
+    return { valid: false, error: 'Repository name contains invalid control characters.' };
+  }
+  const trimmed = repo.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'GitHub repository (owner/repo) is required.' };
+  }
+  if (trimmed.includes('..') || !GITHUB_REPO_PATTERN.test(trimmed)) {
+    return {
+      valid: false,
+      error: 'Use owner/repo format such as sparkstackforge/sparkstackforge.',
+    };
+  }
+  return { valid: true };
+}
+
 const NPM_PACKAGE_PATTERN =
   /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 
