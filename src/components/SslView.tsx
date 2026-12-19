@@ -2,6 +2,7 @@ import { Code2, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { KeyAlgorithm, SslCertificate, StackState } from '../types/stack';
 import {
+  MACOS_MAX_LEAF_CERT_DAYS,
   generateOpenSslSanConfig,
   generateSslScript,
 } from '../utils/stackGenerators';
@@ -19,13 +20,11 @@ interface SslViewProps {
 }
 
 function randomSerialHex(): string {
-  const bytes = Array.from({ length: 6 }, () =>
-    Math.floor(Math.random() * 256)
-      .toString(16)
-      .toUpperCase()
-      .padStart(2, '0')
-  );
-  return bytes.join(':');
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) =>
+    b.toString(16).toUpperCase().padStart(2, '0')
+  ).join(':');
 }
 
 export function SslView({
@@ -67,7 +66,7 @@ export function SslView({
 
     const today = new Date();
     const expiry = new Date(today);
-    expiry.setDate(expiry.getDate() + 825);
+    expiry.setDate(expiry.getDate() + MACOS_MAX_LEAF_CERT_DAYS);
 
     onIssueCert({
       id: `cert-${Date.now()}`,
@@ -246,7 +245,7 @@ export function SslView({
       <Modal
         open={modalOpen}
         title="Issue local SSL certificate"
-        description="Creates an OpenSSL SAN configuration signed by your StackForge Local CA."
+        description="Creates an OpenSSL SAN configuration signed by your SparkStackForge Local CA."
         onClose={() => setModalOpen(false)}
       >
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -324,7 +323,7 @@ export function SslView({
           <CodeBlock
             title={`${inspectCert.commonName}.cnf`}
             filename={`${inspectCert.commonName}.cnf`}
-            content={generateOpenSslSanConfig(inspectCert)}
+            content={generateOpenSslSanConfig(inspectCert, state.rootCa)}
           />
         )}
       </Modal>

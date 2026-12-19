@@ -126,7 +126,8 @@ export function OverviewView({
             onClick={() => {
               const first = conflicts[0].services.find((s) => s.kind === 'service');
               if (first) {
-                const target = state.services.find((s) => s.id === first.id);
+                const baseId = first.id.replace(/-ssl$/, '');
+                const target = state.services.find((s) => s.id === baseId);
                 if (target) {
                   beginPortEdit(target);
                 }
@@ -264,7 +265,7 @@ export function OverviewView({
                         onChange={(e) =>
                           onChangeServiceVersion(service.id, e.target.value)
                         }
-                        className="w-32 font-mono text-xs bg-transparent border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1 text-slate-700 dark:text-slate-200"
+                        className="w-36 font-mono text-xs bg-transparent border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1 text-slate-700 dark:text-slate-200"
                       >
                         {service.availableVersions.map((ver) => (
                           <option

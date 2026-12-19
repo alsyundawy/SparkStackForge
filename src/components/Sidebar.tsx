@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
-import { APP_ICON_PATH } from '../data/defaults';
+import { APP_ICON_PATH, APP_NAME, APP_VERSION } from '../data/defaults';
 import type { NavSection } from '../types/stack';
 
 interface SidebarProps {
@@ -77,13 +77,13 @@ export function Sidebar({
           <div className="h-9 w-9 rounded-[10px] overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shrink-0">
             <img
               src={APP_ICON_PATH}
-              alt="StackForge app icon"
+              alt={`${APP_NAME} app icon`}
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover scale-[1.52]"
             />
           </div>
           <span className="font-display text-[17px] font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
-            StackForge
+            {APP_NAME}
           </span>
         </div>
         <button
@@ -134,7 +134,9 @@ export function Sidebar({
       </nav>
 
       <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800/90 text-xs text-slate-500 dark:text-slate-400 space-y-1">
-        <p className="font-medium text-slate-700 dark:text-slate-300">macOS 12.0+ Monterey</p>
+        <p className="font-medium text-slate-700 dark:text-slate-300">
+          v{APP_VERSION} · macOS 12.0+
+        </p>
         <p className="font-mono tabular-nums">arm64 · x86_64 Universal</p>
       </div>
     </div>

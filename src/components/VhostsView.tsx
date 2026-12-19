@@ -10,6 +10,7 @@ import {
   validateDomain,
   validatePort,
 } from '../utils/validation';
+import { PHP_MAJOR_MINOR_OPTIONS } from '../data/defaults';
 import { CodeBlock } from './CodeBlock';
 import { Modal } from './Modal';
 
@@ -46,7 +47,7 @@ export function VhostsView({
   const [aliases, setAliases] = useState('');
   const [engine, setEngine] = useState<WebEngine>('nginx');
   const [documentRoot, setDocumentRoot] = useState('/Users/dev/Sites/project/public');
-  const [phpVersion, setPhpVersion] = useState('8.4');
+  const [phpVersion, setPhpVersion] = useState('8.6');
   const [proxyPort, setProxyPort] = useState('3001');
   const [sslEnabled, setSslEnabled] = useState(true);
   const [forceHttps, setForceHttps] = useState(true);
@@ -71,7 +72,7 @@ export function VhostsView({
     setAliases('');
     setEngine('nginx');
     setDocumentRoot('/Users/dev/Sites/site/public');
-    setPhpVersion('8.4');
+    setPhpVersion('8.6');
     setProxyPort('3001');
     setSslEnabled(true);
     setForceHttps(true);
@@ -448,10 +449,11 @@ export function VhostsView({
                   onChange={(e) => setPhpVersion(e.target.value)}
                   className="mt-1.5 w-full px-3 py-2 font-mono text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#12151B] text-slate-900 dark:text-slate-100"
                 >
-                  <option value="8.4">8.4</option>
-                  <option value="8.3">8.3</option>
-                  <option value="8.2">8.2</option>
-                  <option value="8.1">8.1</option>
+                  {PHP_MAJOR_MINOR_OPTIONS.map((ver) => (
+                    <option key={ver} value={ver}>
+                      {ver}
+                    </option>
+                  ))}
                   <option value="none">Static only</option>
                 </select>
               </label>

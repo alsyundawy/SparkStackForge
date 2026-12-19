@@ -1,29 +1,62 @@
 import type { StackState } from '../types/stack';
 
+export const APP_NAME = 'SparkStackForge';
+export const APP_VERSION = '1.1.4';
+
 export const APP_ICON_PATH =
   '/src/assets/images/stackforge_app_icon_1797667373692.jpg';
 
-export const STORAGE_KEY = 'stackforge-state-v1';
+export const STORAGE_KEY = 'sparkstackforge-state-v1';
+export const LEGACY_STORAGE_KEY = 'stackforge-state-v1';
+
+export const PHP_MAJOR_MINOR_OPTIONS = [
+  '8.6',
+  '8.5',
+  '8.4',
+  '8.3',
+  '8.2',
+  '8.1',
+] as const;
+
+/**
+ * Verified Node.js LTS release lines (20–26) as of December 2026:
+ * - 26.15.1 LTS (Lithium) — Active LTS (CVE-2026-143945 patched)
+ * - 24.24.0 LTS (Krypton) — Maintenance LTS (CVE-2026-143884 patched)
+ * - 22.24.0 LTS (Jod)     — Maintenance LTS (Dec 2026 TLS/undici security release)
+ * - 20.20.2 (EOL) (Iron)  — End-of-Life Apr 30, 2026 (legacy compatibility only)
+ */
+export const NODE_LTS_OPTIONS = [
+  '26.15.1 LTS',
+  '24.24.0 LTS',
+  '22.24.0 LTS',
+  '20.20.2 (EOL)',
+] as const;
+
+export const NODE_LEGACY_VERSION_MAP: Record<string, string> = {
+  '24.13.0 LTS': '24.24.0 LTS',
+  '22.22.0 LTS': '22.24.0 LTS',
+  '20.20.2': '20.20.2 (EOL)',
+};
 
 export const DEFAULT_STACK_STATE: StackState = {
   services: [
     {
       id: 'nginx',
       name: 'Nginx',
-      subtitle: 'HTTP & reverse proxy server',
+      subtitle: 'Stable HTTP/2 & reverse proxy server',
       status: 'running',
-      version: '1.27.3',
-      availableVersions: ['1.27.3', '1.26.2', '1.24.0'],
+      version: '1.30.9',
+      availableVersions: ['1.30.9', '1.31.11', '1.28.4'],
       port: 80,
       sslPort: 443,
       autoStart: true,
       pid: 4128,
       memoryMb: 28,
       cpuPercent: 0.4,
-      configPath: '/Applications/StackForge.app/Contents/Resources/etc/nginx/nginx.conf',
+      configPath: '/Applications/SparkStackForge.app/Contents/Resources/etc/nginx/nginx.conf',
       dataPath: '/Users/dev/Sites',
       logLines: [
-        '2026-12-19 08:14:02 [notice] nginx/1.27.3 built for macOS 12.0+ (arm64/x86_64)',
+        '2026-12-19 08:14:02 [notice] nginx/1.30.9 (stable) built for macOS 12.0+ (arm64/x86_64)',
         '2026-12-19 08:14:02 [notice] start worker processes: 4',
         '2026-12-19 08:18:45 [info] 127.0.0.1 GET /dashboard HTTP/2.0 200 18.4kb',
         '2026-12-19 08:21:11 [info] TLSv1.3 handshake completed for app.test (ECDSA P-256)',
@@ -32,39 +65,39 @@ export const DEFAULT_STACK_STATE: StackState = {
     {
       id: 'apache',
       name: 'Apache HTTP Server',
-      subtitle: 'Legacy .htaccess & mod_rewrite engine',
+      subtitle: '.htaccess, mod_rewrite & HTTP/2 engine',
       status: 'stopped',
-      version: '2.4.62',
-      availableVersions: ['2.4.62', '2.4.59'],
+      version: '2.4.72',
+      availableVersions: ['2.4.72', '2.4.66'],
       port: 8080,
       sslPort: 8443,
       autoStart: false,
       pid: null,
       memoryMb: 0,
       cpuPercent: 0,
-      configPath: '/Applications/StackForge.app/Contents/Resources/etc/httpd/httpd.conf',
+      configPath: '/Applications/SparkStackForge.app/Contents/Resources/etc/httpd/httpd.conf',
       dataPath: '/Users/dev/Sites',
       logLines: [
-        '2026-12-19 07:55:10 [mpm_event:notice] AH00489: Apache/2.4.62 configured',
+        '2026-12-19 07:55:10 [mpm_event:notice] AH00489: Apache/2.4.72 configured (HTTP/2 patched)',
         '2026-12-19 07:58:02 [core:notice] AH00094: Stop signal received, exiting cleanly',
       ],
     },
     {
       id: 'php',
       name: 'PHP-FPM',
-      subtitle: 'FastCGI runtime with OPcache & extensions',
+      subtitle: 'FastCGI runtime (PHP 8.1–8.6) with OPcache',
       status: 'running',
-      version: '8.4.2',
-      availableVersions: ['8.4.2', '8.3.14', '8.2.26', '8.1.31'],
+      version: '8.6.1',
+      availableVersions: ['8.6.1', '8.5.14', '8.4.29', '8.3.38', '8.2.37', '8.1.34'],
       port: 9000,
       autoStart: true,
       pid: 4195,
       memoryMb: 94,
       cpuPercent: 0.9,
-      configPath: '/Applications/StackForge.app/Contents/Resources/etc/php/8.4/php.ini',
-      dataPath: '/Applications/StackForge.app/Contents/Resources/var/run/php',
+      configPath: '/Applications/SparkStackForge.app/Contents/Resources/etc/php/8.6/php.ini',
+      dataPath: '/Applications/SparkStackForge.app/Contents/Resources/var/run/php',
       logLines: [
-        '[19-Dec-2026 08:14:03] NOTICE: fpm is running, pid 4195',
+        '[19-Dec-2026 08:14:03] NOTICE: fpm is running, pid 4195 (PHP 8.6.1)',
         '[19-Dec-2026 08:14:03] NOTICE: ready to handle connections (pool www, 127.0.0.1:9000)',
         '[19-Dec-2026 08:19:01] NOTICE: OPcache memory usage 24.2MB / 256.0MB',
       ],
@@ -72,38 +105,38 @@ export const DEFAULT_STACK_STATE: StackState = {
     {
       id: 'node',
       name: 'Node.js Runtime',
-      subtitle: 'Managed JavaScript & TypeScript apps',
+      subtitle: 'Managed JavaScript & TypeScript apps (LTS 20–26)',
       status: 'running',
-      version: '22.12.0 LTS',
-      availableVersions: ['22.12.0 LTS', '20.18.1 LTS', '18.20.5 LTS'],
+      version: '26.15.1 LTS',
+      availableVersions: [...NODE_LTS_OPTIONS],
       port: 3001,
       autoStart: true,
       pid: 4312,
       memoryMb: 142,
       cpuPercent: 1.3,
-      configPath: '/Applications/StackForge.app/Contents/Resources/etc/node/runtime.json',
+      configPath: '/Applications/SparkStackForge.app/Contents/Resources/etc/node/runtime.json',
       dataPath: '/Users/dev/Sites/api-server',
       logLines: [
-        '2026-12-19 08:14:04 [node] Runtime v22.12.0 LTS active (arm64 universal slice)',
+        '2026-12-19 08:14:04 [node] Runtime v26.15.1 LTS active (arm64/x86_64 universal)',
         '2026-12-19 08:14:06 [api.test] Express server listening on http://127.0.0.1:3001',
       ],
     },
     {
       id: 'mysql',
       name: 'MySQL Server',
-      subtitle: 'Relational database engine (InnoDB)',
+      subtitle: 'Latest InnoDB Long-Term Support database',
       status: 'running',
-      version: '8.4.3 LTS',
-      availableVersions: ['8.4.3 LTS', '8.0.40'],
+      version: '8.4.13 LTS',
+      availableVersions: ['8.4.13 LTS', '8.4.12 LTS', '8.0.45'],
       port: 3306,
       autoStart: true,
       pid: 4251,
       memoryMb: 286,
       cpuPercent: 0.7,
-      configPath: '/Applications/StackForge.app/Contents/Resources/etc/mysql/my.cnf',
-      dataPath: '/Users/dev/Library/Application Support/StackForge/mysql',
+      configPath: '/Applications/SparkStackForge.app/Contents/Resources/etc/mysql/my.cnf',
+      dataPath: '/Users/dev/Library/Application Support/SparkStackForge/mysql',
       logLines: [
-        '2026-12-19T08:14:03.112Z 0 [System] mysqld 8.4.3 starting as process 4251',
+        '2026-12-19T08:14:03.112Z 0 [System] mysqld 8.4.13 LTS starting as process 4251',
         '2026-12-19T08:14:04.008Z 0 [System] InnoDB initialization complete (buffer pool 256MB)',
         '2026-12-19T08:14:04.220Z 0 [System] ready for connections. Port: 3306, socket: mysql.sock',
       ],
@@ -120,7 +153,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       pid: 4088,
       memoryMb: 12,
       cpuPercent: 0.1,
-      configPath: '/Applications/StackForge.app/Contents/Resources/etc/dnsmasq/dnsmasq.conf',
+      configPath: '/Applications/SparkStackForge.app/Contents/Resources/etc/dnsmasq/dnsmasq.conf',
       dataPath: '/etc/resolver/test',
       logLines: [
         '2026-12-19 08:14:01 dnsmasq[4088]: started, version 2.90 cachesize 1000',
@@ -131,20 +164,20 @@ export const DEFAULT_STACK_STATE: StackState = {
     {
       id: 'ssl',
       name: 'Local SSL Authority',
-      subtitle: 'ECDSA / RSA local CA & OpenSSL certificates',
+      subtitle: 'macOS Keychain CA (397-day leaf policy)',
       status: 'running',
-      version: '3.4.0',
-      availableVersions: ['3.4.0', '3.3.2'],
+      version: '3.5.0',
+      availableVersions: ['3.5.0', '3.4.1'],
       port: 443,
       autoStart: true,
       pid: null,
       memoryMb: 0,
       cpuPercent: 0,
-      configPath: '/Users/dev/Library/Application Support/StackForge/ssl/ca.pem',
-      dataPath: '/Users/dev/Library/Application Support/StackForge/ssl/certs',
+      configPath: '/Users/dev/Library/Application Support/SparkStackForge/ssl/rootCA.pem',
+      dataPath: '/Users/dev/Library/Application Support/SparkStackForge/ssl/certs',
       logLines: [
-        '2026-12-19 08:14:00 [ssl] Loaded StackForge Local Root CA (valid until 2036-12-19)',
-        '2026-12-19 08:14:00 [ssl] 3 active leaf certificates verified in macOS Keychain',
+        '2026-12-19 08:14:00 [ssl] Loaded SparkStackForge Local Root CA (valid until 2036-12-19)',
+        '2026-12-19 08:14:00 [ssl] 3 leaf certificates comply with macOS 398-day TLS lifetime limit',
       ],
     },
   ],
@@ -155,7 +188,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       aliases: ['www.app.test'],
       engine: 'nginx',
       documentRoot: '/Users/dev/Sites/app/public',
-      phpVersion: '8.4',
+      phpVersion: '8.6',
       sslEnabled: true,
       sslCertId: 'cert-app',
       forceHttps: true,
@@ -254,12 +287,12 @@ export const DEFAULT_STACK_STATE: StackState = {
     },
   ],
   rootCa: {
-    commonName: 'StackForge Local Development CA',
-    organization: 'StackForge Local',
+    commonName: 'SparkStackForge Local Development CA',
+    organization: 'SparkStackForge Local',
     country: 'ID',
     validityYears: 10,
     trustedInSystemKeychain: true,
-    certPath: '/Users/dev/Library/Application Support/StackForge/ssl/rootCA.pem',
+    certPath: '/Users/dev/Library/Application Support/SparkStackForge/ssl/rootCA.pem',
   },
   certificates: [
     {
@@ -268,7 +301,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       sans: ['app.test', '*.app.test', 'www.app.test'],
       algorithm: 'ECDSA-P256',
       issuedAt: '2026-11-12',
-      expiresAt: '2029-02-12',
+      expiresAt: '2027-12-14',
       status: 'valid',
       trustedInKeychain: true,
       serial: '4A:91:F2:0C:88:1D',
@@ -279,7 +312,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       sans: ['portal.test', 'admin.portal.test'],
       algorithm: 'RSA-2048',
       issuedAt: '2026-11-28',
-      expiresAt: '2029-02-28',
+      expiresAt: '2027-12-30',
       status: 'valid',
       trustedInKeychain: true,
       serial: '7C:22:0B:D4:31:09',
@@ -289,7 +322,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       commonName: 'api.test',
       sans: ['api.test', 'ws.api.test'],
       algorithm: 'ECDSA-P256',
-      issuedAt: '2026-12-03',
+      issuedAt: '2026-01-10',
       expiresAt: '2027-01-10',
       status: 'expiring',
       trustedInKeychain: true,
@@ -301,7 +334,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       id: 'node-api',
       name: 'Core API Server',
       framework: 'Express',
-      nodeVersion: '22.12.0 LTS',
+      nodeVersion: '26.15.1 LTS',
       directory: '/Users/dev/Sites/api-server',
       entryCommand: 'node dist/server.js',
       port: 3001,
@@ -317,7 +350,7 @@ export const DEFAULT_STACK_STATE: StackState = {
       id: 'node-web',
       name: 'Storefront SSR',
       framework: 'Next.js',
-      nodeVersion: '20.18.1 LTS',
+      nodeVersion: '24.24.0 LTS',
       directory: '/Users/dev/Sites/storefront',
       entryCommand: 'npm run dev -- --port 3002',
       port: 3002,
@@ -401,13 +434,13 @@ export const DEFAULT_STACK_STATE: StackState = {
     cacheSize: 1000,
   },
   dmgConfig: {
-    appName: 'StackForge',
-    bundleId: 'com.stackforge.macos',
-    version: '1.0.0',
-    buildNumber: '100',
+    appName: 'SparkStackForge',
+    bundleId: 'com.sparkstackforge.macos',
+    version: APP_VERSION,
+    buildNumber: '114',
     minMacOS: '12.0',
     architectures: 'universal',
-    volumeName: 'StackForge Universal',
+    volumeName: 'SparkStackForge Universal',
     signingIdentity: 'Developer ID Application: Local Stack Builder',
     notarize: false,
     compression: 'UDZO',

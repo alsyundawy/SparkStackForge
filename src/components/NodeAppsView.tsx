@@ -2,6 +2,7 @@ import { Play, Plus, RotateCw, Square, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { NodeApp } from '../types/stack';
 import { validateAbsolutePath, validatePort } from '../utils/validation';
+import { NODE_LTS_OPTIONS } from '../data/defaults';
 import { CodeBlock } from './CodeBlock';
 import { Modal } from './Modal';
 
@@ -26,7 +27,7 @@ export function NodeAppsView({
   const [selectedId, setSelectedId] = useState<string>(apps[0]?.id ?? '');
   const [name, setName] = useState('');
   const [framework, setFramework] = useState<NodeApp['framework']>('Express');
-  const [nodeVersion, setNodeVersion] = useState('22.12.0 LTS');
+  const [nodeVersion, setNodeVersion] = useState<string>(NODE_LTS_OPTIONS[0]);
   const [directory, setDirectory] = useState('/Users/dev/Sites/node-app');
   const [entryCommand, setEntryCommand] = useState('npm run start');
   const [port, setPort] = useState('3003');
@@ -38,7 +39,7 @@ export function NodeAppsView({
   function openModal() {
     setName('');
     setFramework('Express');
-    setNodeVersion('22.12.0 LTS');
+    setNodeVersion(NODE_LTS_OPTIONS[0]);
     setDirectory('/Users/dev/Sites/service');
     setEntryCommand('node dist/server.js');
     setPort(String(3001 + apps.length));
@@ -78,12 +79,16 @@ export function NodeAppsView({
     setModalOpen(false);
   }
 
+  const cleanName = selected ? selected.name.replace(/[\r\n\0]/g, '') : '';
+  const cleanDomain = selected
+    ? (selected.domain ?? 'app.local').replace(/[\r\n\0";]/g, '')
+    : 'app.local';
   const proxySnippet = selected
     ? [
-        `# Reverse proxy for ${selected.name} (${selected.domain ?? `localhost:${selected.port}`})`,
+        `# Reverse proxy for ${cleanName} (${selected.domain ? cleanDomain : `localhost:${selected.port}`})`,
         'server {',
         '    listen 80;',
-        `    server_name ${selected.domain ?? 'app.local'};`,
+        `    server_name ${cleanDomain};`,
         '    location / {',
         `        proxy_pass http://127.0.0.1:${selected.port};`,
         '        proxy_http_version 1.1;',
@@ -103,7 +108,7 @@ export function NodeAppsView({
             Node.js applications
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Manage multiple Node.js LTS runtimes side by side and wire them behind Nginx or Apache reverse proxies.
+            Manage Node.js LTS 20–26 runtimes side by side and wire them behind Nginx or Apache reverse proxies.
           </p>
         </div>
         <button
@@ -164,7 +169,13 @@ export function NodeAppsView({
                           {app.domain ? ` · ${app.domain}` : ''}
                         </div>
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      <td
+                        className={`py-3.5 px-4 font-mono text-xs whitespace-nowrap ${
+                          app.nodeVersion.includes('EOL')
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
                         v{app.nodeVersion}
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
@@ -359,9 +370,11 @@ export function NodeAppsView({
                 onChange={(e) => setNodeVersion(e.target.value)}
                 className="mt-1.5 w-full px-3 py-2 font-mono text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#12151B] text-slate-900 dark:text-slate-100"
               >
-                <option value="22.12.0 LTS">22.12.0 LTS</option>
-                <option value="20.18.1 LTS">20.18.1 LTS</option>
-                <option value="18.20.5 LTS">18.20.5 LTS</option>
+                {NODE_LTS_OPTIONS.map((ver) => (
+                  <option key={ver} value={ver}>
+                    {ver}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="block text-sm">

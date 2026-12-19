@@ -18,7 +18,12 @@ const DB_NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/;
 
 const BUNDLE_ID_PATTERN = /^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+){2,}$/;
 
+const UNSAFE_CONTROL_CHARS = /[\r\n\0]/;
+
 export function validateDomain(domain: string, allowWildcard = false): ValidationResult {
+  if (UNSAFE_CONTROL_CHARS.test(domain)) {
+    return { valid: false, error: 'Domain name contains invalid control characters.' };
+  }
   const trimmed = domain.trim().toLowerCase();
   if (!trimmed) {
     return { valid: false, error: 'Domain name is required.' };
@@ -40,6 +45,9 @@ export function validatePort(port: number): ValidationResult {
 }
 
 export function validateAbsolutePath(path: string): ValidationResult {
+  if (UNSAFE_CONTROL_CHARS.test(path)) {
+    return { valid: false, error: 'Path contains invalid control characters.' };
+  }
   const trimmed = path.trim();
   if (!trimmed) {
     return { valid: false, error: 'Directory path is required.' };
@@ -47,13 +55,19 @@ export function validateAbsolutePath(path: string): ValidationResult {
   if (!trimmed.startsWith('/')) {
     return { valid: false, error: 'Use an absolute macOS path starting with /.' };
   }
-  if (/[;&|`$]/.test(trimmed)) {
-    return { valid: false, error: 'Path contains unsupported shell characters.' };
+  if (trimmed.split('/').some((segment) => segment === '..')) {
+    return { valid: false, error: 'Path must not contain parent traversal (..).' };
+  }
+  if (/[;&|`$"'<>]/.test(trimmed)) {
+    return { valid: false, error: 'Path contains unsupported shell or config characters.' };
   }
   return { valid: true };
 }
 
 export function validateDnsValue(type: DnsRecordType, value: string): ValidationResult {
+  if (UNSAFE_CONTROL_CHARS.test(value)) {
+    return { valid: false, error: 'Record value contains invalid control characters.' };
+  }
   const trimmed = value.trim();
   if (!trimmed) {
     return { valid: false, error: 'Record value is required.' };
@@ -67,7 +81,7 @@ export function validateDnsValue(type: DnsRecordType, value: string): Validation
   if (type === 'CNAME' && !DOMAIN_PATTERN.test(trimmed.toLowerCase())) {
     return { valid: false, error: 'CNAME target must be a valid domain name.' };
   }
-  if (type === 'MX' && !/^\d{1,5}\s+\S+\.\S+$/.test(trimmed)) {
+  if (type === 'MX' && !/^\d{1,5}\s+[a-z0-9.-]+\.[a-z]{2,24}$/i.test(trimmed)) {
     return { valid: false, error: 'MX record must include priority and host (e.g. 10 mail.test).' };
   }
   return { valid: true };
@@ -88,11 +102,14 @@ export function validateDbIdentifier(name: string): ValidationResult {
 }
 
 export function validateBundleId(bundleId: string): ValidationResult {
+  if (UNSAFE_CONTROL_CHARS.test(bundleId)) {
+    return { valid: false, error: 'Bundle identifier contains invalid characters.' };
+  }
   const trimmed = bundleId.trim();
   if (!BUNDLE_ID_PATTERN.test(trimmed)) {
     return {
       valid: false,
-      error: 'Use reverse-DNS notation such as com.stackforge.macos.',
+      error: 'Use reverse-DNS notation such as com.sparkstackforge.macos.',
     };
   }
   return { valid: true };

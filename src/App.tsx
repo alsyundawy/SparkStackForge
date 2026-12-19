@@ -4,7 +4,7 @@
  */
 
 import { HardDriveDownload, Menu, Moon, RotateCcw, Sun } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ConfigsView } from './components/ConfigsView';
 import { DmgBuilderView } from './components/DmgBuilderView';
 import { DnsView } from './components/DnsView';
@@ -14,7 +14,14 @@ import { OverviewView } from './components/OverviewView';
 import { Sidebar } from './components/Sidebar';
 import { SslView } from './components/SslView';
 import { VhostsView } from './components/VhostsView';
-import { DEFAULT_STACK_STATE, STORAGE_KEY } from './data/defaults';
+import {
+  APP_NAME,
+  APP_VERSION,
+  DEFAULT_STACK_STATE,
+  LEGACY_STORAGE_KEY,
+  NODE_LEGACY_VERSION_MAP,
+  STORAGE_KEY,
+} from './data/defaults';
 import type {
   DnsRecord,
   DmgBuildConfig,
@@ -27,6 +34,7 @@ import type {
   StackState,
   VirtualHost,
 } from './types/stack';
+import { MACOS_MAX_LEAF_CERT_DAYS } from './utils/stackGenerators';
 import { detectPortConflicts } from './utils/validation';
 
 const SECTION_TITLES: Record<NavSection, string> = {
@@ -40,9 +48,15 @@ const SECTION_TITLES: Record<NavSection, string> = {
   dmg: 'Universal DMG',
 };
 
+function migrateNodeVersion(version: string): string {
+  return NODE_LEGACY_VERSION_MAP[version] ?? version;
+}
+
 function loadInitialState(): StackState {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ??
+      window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) {
       return DEFAULT_STACK_STATE;
     }
@@ -50,9 +64,90 @@ function loadInitialState(): StackState {
     if (!Array.isArray(parsed.services) || !Array.isArray(parsed.vhosts)) {
       return DEFAULT_STACK_STATE;
     }
+    const migratedServices = DEFAULT_STACK_STATE.services.map((defSvc) => {
+      const saved = parsed.services?.find((s) => s.id === defSvc.id);
+      if (!saved) {
+        return defSvc;
+      }
+      const mappedVersion =
+        defSvc.id === 'node' ? migrateNodeVersion(saved.version) : saved.version;
+      const keepVersion = defSvc.availableVersions.includes(mappedVersion)
+        ? mappedVersion
+        : defSvc.version;
+      const nextConfigPath = saved.configPath?.includes('/StackForge.app/')
+        ? saved.configPath.replace('/StackForge.app/', `/${APP_NAME}.app/`)
+        : saved.configPath?.includes('/Application Support/StackForge/')
+          ? saved.configPath.replace(
+              '/Application Support/StackForge/',
+              `/Application Support/${APP_NAME}/`
+            )
+          : defSvc.configPath;
+      const nextDataPath = saved.dataPath?.includes('/Application Support/StackForge/')
+        ? saved.dataPath.replace(
+            '/Application Support/StackForge/',
+            `/Application Support/${APP_NAME}/`
+          )
+        : (saved.dataPath ?? defSvc.dataPath);
+      return {
+        ...defSvc,
+        ...saved,
+        subtitle: defSvc.subtitle,
+        version: keepVersion,
+        availableVersions: defSvc.availableVersions,
+        configPath: nextConfigPath ?? defSvc.configPath,
+        dataPath: nextDataPath,
+      };
+    });
+    const migratedNodeApps = Array.isArray(parsed.nodeApps)
+      ? parsed.nodeApps.map((app) => ({
+          ...app,
+          nodeVersion: migrateNodeVersion(app.nodeVersion),
+        }))
+      : DEFAULT_STACK_STATE.nodeApps;
+    const savedRootCa = parsed.rootCa;
+    const migratedRootCa = {
+      ...DEFAULT_STACK_STATE.rootCa,
+      ...(savedRootCa ?? {}),
+      commonName:
+        !savedRootCa?.commonName || savedRootCa.commonName === 'StackForge Local Development CA'
+          ? DEFAULT_STACK_STATE.rootCa.commonName
+          : savedRootCa.commonName,
+      organization:
+        !savedRootCa?.organization || savedRootCa.organization === 'StackForge Local'
+          ? DEFAULT_STACK_STATE.rootCa.organization
+          : savedRootCa.organization,
+      certPath: savedRootCa?.certPath?.includes('/Application Support/StackForge/')
+        ? savedRootCa.certPath.replace(
+            '/Application Support/StackForge/',
+            `/Application Support/${APP_NAME}/`
+          )
+        : (savedRootCa?.certPath ?? DEFAULT_STACK_STATE.rootCa.certPath),
+    };
+    const savedDmg = parsed.dmgConfig;
+    const migratedDmg = {
+      ...DEFAULT_STACK_STATE.dmgConfig,
+      ...(savedDmg ?? {}),
+      appName:
+        !savedDmg?.appName || savedDmg.appName === 'StackForge'
+          ? APP_NAME
+          : savedDmg.appName,
+      bundleId:
+        !savedDmg?.bundleId || savedDmg.bundleId === 'com.stackforge.macos'
+          ? DEFAULT_STACK_STATE.dmgConfig.bundleId
+          : savedDmg.bundleId,
+      volumeName:
+        !savedDmg?.volumeName || savedDmg.volumeName === 'StackForge Universal'
+          ? DEFAULT_STACK_STATE.dmgConfig.volumeName
+          : savedDmg.volumeName,
+      version: APP_VERSION,
+    };
     return {
       ...DEFAULT_STACK_STATE,
       ...parsed,
+      services: migratedServices,
+      nodeApps: migratedNodeApps,
+      rootCa: migratedRootCa,
+      dmgConfig: migratedDmg,
     };
   } catch {
     return DEFAULT_STACK_STATE;
@@ -63,13 +158,20 @@ function nowStamp(): string {
   return new Date().toISOString().replace('T', ' ').slice(0, 19);
 }
 
+const THEME_KEY = 'sparkstackforge-theme';
+const LEGACY_THEME_KEY = 'stackforge-theme';
+
 export default function App() {
   const [state, setState] = useState<StackState>(loadInitialState);
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const nextPidRef = useRef(4600);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('stackforge-theme') === 'dark';
+      const saved =
+        window.localStorage.getItem(THEME_KEY) ??
+        window.localStorage.getItem(LEGACY_THEME_KEY);
+      return saved === 'dark';
     } catch {
       return false;
     }
@@ -91,7 +193,7 @@ export default function App() {
       root.classList.remove('dark');
     }
     try {
-      window.localStorage.setItem('stackforge-theme', darkMode ? 'dark' : 'light');
+      window.localStorage.setItem(THEME_KEY, darkMode ? 'dark' : 'light');
     } catch {
       // Ignore storage issues.
     }
@@ -104,9 +206,15 @@ export default function App() {
 
   const sslDir =
     state.services.find((s) => s.id === 'ssl')?.dataPath ??
-    '/Users/dev/Library/Application Support/StackForge/ssl/certs';
+    `/Users/dev/Library/Application Support/${APP_NAME}/ssl/certs`;
+
+  function allocatePid(): number {
+    nextPidRef.current += 1;
+    return nextPidRef.current;
+  }
 
   function handleToggleService(id: ServiceId) {
+    const pid = allocatePid();
     setState((prev) => ({
       ...prev,
       services: prev.services.map((s) => {
@@ -127,7 +235,7 @@ export default function App() {
         return {
           ...s,
           status: nextRunning ? 'running' : 'stopped',
-          pid: nextRunning && s.id !== 'ssl' ? 4100 + Math.floor(Math.random() * 800) : null,
+          pid: nextRunning && s.id !== 'ssl' ? pid : null,
           memoryMb: nextRunning ? defaultMem[s.id] : 0,
           logLines: [
             ...s.logLines.slice(-11),
@@ -139,6 +247,7 @@ export default function App() {
   }
 
   function handleRestartService(id: ServiceId) {
+    const pid = allocatePid();
     setState((prev) => ({
       ...prev,
       services: prev.services.map((s) =>
@@ -146,7 +255,7 @@ export default function App() {
           ? {
               ...s,
               status: 'running',
-              pid: s.id === 'ssl' ? null : 4200 + Math.floor(Math.random() * 800),
+              pid: s.id === 'ssl' ? null : pid,
               logLines: [
                 ...s.logLines.slice(-11),
                 `${nowStamp()} [${s.id}] Reloaded configuration and restarted ${s.name}`,
@@ -321,7 +430,7 @@ export default function App() {
 
   function handleRenewCert(id: string) {
     const expiry = new Date();
-    expiry.setDate(expiry.getDate() + 825);
+    expiry.setDate(expiry.getDate() + MACOS_MAX_LEAF_CERT_DAYS);
     const expiryStr = expiry.toISOString().slice(0, 10);
     setState((prev) => ({
       ...prev,
@@ -420,6 +529,7 @@ export default function App() {
     setState(DEFAULT_STACK_STATE);
     try {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
     } catch {
       // Ignore storage errors.
     }
@@ -458,7 +568,7 @@ export default function App() {
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0 whitespace-nowrap">
               <span className="text-slate-400 dark:text-slate-500 hidden sm:inline">
-                StackForge
+                {APP_NAME}
               </span>
               <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">
                 /

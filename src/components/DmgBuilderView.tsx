@@ -1,6 +1,6 @@
 import { ArrowRight, CheckCircle2, Download, Folder } from 'lucide-react';
 import { useState } from 'react';
-import { APP_ICON_PATH } from '../data/defaults';
+import { APP_ICON_PATH, APP_NAME } from '../data/defaults';
 import type { DmgBuildConfig, StackState } from '../types/stack';
 import { exportUniversalDmgBundleZip } from '../utils/dmgExporter';
 import {
@@ -28,7 +28,7 @@ export function DmgBuilderView({ state, onUpdateConfig }: DmgBuilderViewProps) {
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const safeName = dmgConfig.appName.replace(/\s+/g, '') || 'StackForge';
+  const safeName = dmgConfig.appName.replace(/\s+/g, '') || APP_NAME;
   const dmgOutputName = `${safeName}-${dmgConfig.version}-macOS${dmgConfig.minMacOS}+-${dmgConfig.architectures}.dmg`;
 
   async function handleExportZip() {
@@ -96,7 +96,7 @@ export function DmgBuilderView({ state, onUpdateConfig }: DmgBuilderViewProps) {
             Universal DMG builder
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Package Apache, Nginx, PHP, Node.js, MySQL, DNS, SSL, and virtual hosts into a macOS {dmgConfig.minMacOS}+ Universal installer bundle.
+            Package Apache, Nginx, PHP 8.1–8.6, Node.js LTS 20–26, MySQL 8.4 LTS, DNS, SSL, and virtual hosts into a macOS {dmgConfig.minMacOS}+ Universal installer bundle.
           </p>
         </div>
         <button
