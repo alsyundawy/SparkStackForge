@@ -1,0 +1,6 @@
+{
+  "name": "StackForge",
+  "description": "All-in-one local web development stack manager for macOS 12+ (Universal arm64 & x86_64) unifying Apache, Nginx, PHP, Node.js, MySQL, DNS, SSL, virtual hosts, and DMG packaging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

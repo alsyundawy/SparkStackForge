@@ -1,0 +1,615 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { HardDriveDownload, Menu, Moon, RotateCcw, Sun } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ConfigsView } from './components/ConfigsView';
+import { DmgBuilderView } from './components/DmgBuilderView';
+import { DnsView } from './components/DnsView';
+import { MysqlView } from './components/MysqlView';
+import { NodeAppsView } from './components/NodeAppsView';
+import { OverviewView } from './components/OverviewView';
+import { Sidebar } from './components/Sidebar';
+import { SslView } from './components/SslView';
+import { VhostsView } from './components/VhostsView';
+import { DEFAULT_STACK_STATE, STORAGE_KEY } from './data/defaults';
+import type {
+  DnsRecord,
+  DmgBuildConfig,
+  MysqlDatabase,
+  MysqlUser,
+  NavSection,
+  NodeApp,
+  ServiceId,
+  SslCertificate,
+  StackState,
+  VirtualHost,
+} from './types/stack';
+import { detectPortConflicts } from './utils/validation';
+
+const SECTION_TITLES: Record<NavSection, string> = {
+  overview: 'Services',
+  vhosts: 'Virtual Hosts',
+  dns: 'DNS Resolver',
+  ssl: 'SSL & Local CA',
+  node: 'Node.js Apps',
+  mysql: 'MySQL',
+  configs: 'Config Files',
+  dmg: 'Universal DMG',
+};
+
+function loadInitialState(): StackState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return DEFAULT_STACK_STATE;
+    }
+    const parsed = JSON.parse(raw) as Partial<StackState>;
+    if (!Array.isArray(parsed.services) || !Array.isArray(parsed.vhosts)) {
+      return DEFAULT_STACK_STATE;
+    }
+    return {
+      ...DEFAULT_STACK_STATE,
+      ...parsed,
+    };
+  } catch {
+    return DEFAULT_STACK_STATE;
+  }
+}
+
+function nowStamp(): string {
+  return new Date().toISOString().replace('T', ' ').slice(0, 19);
+}
+
+export default function App() {
+  const [state, setState] = useState<StackState>(loadInitialState);
+  const [activeSection, setActiveSection] = useState<NavSection>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('stackforge-theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore storage quota issues.
+    }
+  }, [state]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      window.localStorage.setItem('stackforge-theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // Ignore storage issues.
+    }
+  }, [darkMode]);
+
+  const conflicts = useMemo(
+    () => detectPortConflicts(state.services, state.nodeApps),
+    [state.services, state.nodeApps]
+  );
+
+  const sslDir =
+    state.services.find((s) => s.id === 'ssl')?.dataPath ??
+    '/Users/dev/Library/Application Support/StackForge/ssl/certs';
+
+  function handleToggleService(id: ServiceId) {
+    setState((prev) => ({
+      ...prev,
+      services: prev.services.map((s) => {
+        if (s.id !== id) {
+          return s;
+        }
+        const nextRunning = s.status !== 'running';
+        const stamp = nowStamp();
+        const defaultMem: Record<ServiceId, number> = {
+          nginx: 28,
+          apache: 64,
+          php: 94,
+          node: 142,
+          mysql: 286,
+          dns: 12,
+          ssl: 0,
+        };
+        return {
+          ...s,
+          status: nextRunning ? 'running' : 'stopped',
+          pid: nextRunning && s.id !== 'ssl' ? 4100 + Math.floor(Math.random() * 800) : null,
+          memoryMb: nextRunning ? defaultMem[s.id] : 0,
+          logLines: [
+            ...s.logLines.slice(-11),
+            `${stamp} [${s.id}] ${nextRunning ? `Started ${s.name} on port ${s.port}` : `Stopped ${s.name} cleanly`}`,
+          ],
+        };
+      }),
+    }));
+  }
+
+  function handleRestartService(id: ServiceId) {
+    setState((prev) => ({
+      ...prev,
+      services: prev.services.map((s) =>
+        s.id === id
+          ? {
+              ...s,
+              status: 'running',
+              pid: s.id === 'ssl' ? null : 4200 + Math.floor(Math.random() * 800),
+              logLines: [
+                ...s.logLines.slice(-11),
+                `${nowStamp()} [${s.id}] Reloaded configuration and restarted ${s.name}`,
+              ],
+            }
+          : s
+      ),
+    }));
+  }
+
+  function handleChangeServiceVersion(id: ServiceId, version: string) {
+    setState((prev) => ({
+      ...prev,
+      services: prev.services.map((s) =>
+        s.id === id
+          ? {
+              ...s,
+              version,
+              logLines: [
+                ...s.logLines.slice(-11),
+                `${nowStamp()} [${s.id}] Switched active binary version to ${version}`,
+              ],
+            }
+          : s
+      ),
+    }));
+  }
+
+  function handleChangeServicePort(id: ServiceId, port: number) {
+    setState((prev) => ({
+      ...prev,
+      services: prev.services.map((s) =>
+        s.id === id
+          ? {
+              ...s,
+              port,
+              logLines: [
+                ...s.logLines.slice(-11),
+                `${nowStamp()} [${s.id}] Updated listen port to ${port}`,
+              ],
+            }
+          : s
+      ),
+    }));
+  }
+
+  function handleToggleAutoStart(id: ServiceId) {
+    setState((prev) => ({
+      ...prev,
+      services: prev.services.map((s) =>
+        s.id === id ? { ...s, autoStart: !s.autoStart } : s
+      ),
+    }));
+  }
+
+  function handleStartAll() {
+    setState((prev) => ({
+      ...prev,
+      services: prev.services.map((s) => ({
+        ...s,
+        status: 'running',
+        pid: s.id === 'ssl' ? null : s.pid ?? 4500,
+        memoryMb:
+          s.memoryMb > 0
+            ? s.memoryMb
+            : s.id === 'apache'
+              ? 64
+              : s.id === 'mysql'
+                ? 286
+                : s.id === 'node'
+                  ? 142
+                  : s.id === 'php'
+                    ? 94
+                    : s.id === 'nginx'
+                      ? 28
+                      : s.id === 'dns'
+                        ? 12
+                        : 0,
+      })),
+    }));
+  }
+
+  function handleStopAll() {
+    setState((prev) => ({
+      ...prev,
+      services: prev.services.map((s) => ({
+        ...s,
+        status: 'stopped',
+        pid: null,
+        memoryMb: 0,
+      })),
+    }));
+  }
+
+  function handleSaveVhost(vhost: VirtualHost, createDnsRecord: boolean) {
+    setState((prev) => {
+      const exists = prev.vhosts.some((v) => v.id === vhost.id);
+      const nextVhosts = exists
+        ? prev.vhosts.map((v) => (v.id === vhost.id ? vhost : v))
+        : [vhost, ...prev.vhosts];
+
+      const shouldAddDns =
+        createDnsRecord &&
+        !prev.dnsRecords.some(
+          (r) => r.type === 'A' && r.host.toLowerCase() === vhost.domain.toLowerCase()
+        );
+
+      const nextDns = shouldAddDns
+        ? [
+            {
+              id: `dns-${Date.now()}`,
+              host: vhost.domain,
+              type: 'A' as const,
+              value: '127.0.0.1',
+              ttl: 60,
+              enabled: true,
+              comment: `Auto-created for virtual host ${vhost.domain}`,
+            },
+            ...prev.dnsRecords,
+          ]
+        : prev.dnsRecords;
+
+      return { ...prev, vhosts: nextVhosts, dnsRecords: nextDns };
+    });
+  }
+
+  function handleToggleVhost(id: string) {
+    setState((prev) => ({
+      ...prev,
+      vhosts: prev.vhosts.map((v) =>
+        v.id === id ? { ...v, enabled: !v.enabled } : v
+      ),
+    }));
+  }
+
+  function handleDeleteVhost(id: string) {
+    setState((prev) => ({
+      ...prev,
+      vhosts: prev.vhosts.filter((v) => v.id !== id),
+    }));
+  }
+
+  function handleAddDnsRecord(record: DnsRecord) {
+    setState((prev) => ({
+      ...prev,
+      dnsRecords: [record, ...prev.dnsRecords],
+    }));
+  }
+
+  function handleToggleDnsRecord(id: string) {
+    setState((prev) => ({
+      ...prev,
+      dnsRecords: prev.dnsRecords.map((r) =>
+        r.id === id ? { ...r, enabled: !r.enabled } : r
+      ),
+    }));
+  }
+
+  function handleDeleteDnsRecord(id: string) {
+    setState((prev) => ({
+      ...prev,
+      dnsRecords: prev.dnsRecords.filter((r) => r.id !== id),
+    }));
+  }
+
+  function handleIssueCert(cert: SslCertificate) {
+    setState((prev) => ({
+      ...prev,
+      certificates: [cert, ...prev.certificates],
+    }));
+  }
+
+  function handleRenewCert(id: string) {
+    const expiry = new Date();
+    expiry.setDate(expiry.getDate() + 825);
+    const expiryStr = expiry.toISOString().slice(0, 10);
+    setState((prev) => ({
+      ...prev,
+      certificates: prev.certificates.map((c) =>
+        c.id === id
+          ? {
+              ...c,
+              status: 'valid',
+              issuedAt: new Date().toISOString().slice(0, 10),
+              expiresAt: expiryStr,
+            }
+          : c
+      ),
+    }));
+  }
+
+  function handleRevokeCert(id: string) {
+    setState((prev) => ({
+      ...prev,
+      certificates: prev.certificates.map((c) =>
+        c.id === id ? { ...c, status: 'revoked', trustedInKeychain: false } : c
+      ),
+    }));
+  }
+
+  function handleDeleteCert(id: string) {
+    setState((prev) => ({
+      ...prev,
+      certificates: prev.certificates.filter((c) => c.id !== id),
+    }));
+  }
+
+  function handleAddNodeApp(app: NodeApp) {
+    setState((prev) => ({
+      ...prev,
+      nodeApps: [app, ...prev.nodeApps],
+    }));
+  }
+
+  function handleToggleNodeApp(id: string) {
+    setState((prev) => ({
+      ...prev,
+      nodeApps: prev.nodeApps.map((a) =>
+        a.id === id
+          ? { ...a, status: a.status === 'running' ? 'stopped' : 'running' }
+          : a
+      ),
+    }));
+  }
+
+  function handleRestartNodeApp(id: string) {
+    setState((prev) => ({
+      ...prev,
+      nodeApps: prev.nodeApps.map((a) =>
+        a.id === id ? { ...a, status: 'running' } : a
+      ),
+    }));
+  }
+
+  function handleDeleteNodeApp(id: string) {
+    setState((prev) => ({
+      ...prev,
+      nodeApps: prev.nodeApps.filter((a) => a.id !== id),
+    }));
+  }
+
+  function handleAddDatabase(db: MysqlDatabase) {
+    setState((prev) => ({
+      ...prev,
+      databases: [...prev.databases, db],
+    }));
+  }
+
+  function handleDeleteDatabase(id: string) {
+    setState((prev) => ({
+      ...prev,
+      databases: prev.databases.filter((d) => d.id !== id),
+    }));
+  }
+
+  function handleAddUser(user: MysqlUser) {
+    setState((prev) => ({
+      ...prev,
+      mysqlUsers: [...prev.mysqlUsers, user],
+    }));
+  }
+
+  function handleDeleteUser(id: string) {
+    setState((prev) => ({
+      ...prev,
+      mysqlUsers: prev.mysqlUsers.filter((u) => u.id !== id),
+    }));
+  }
+
+  function handleResetDefaults() {
+    setState(DEFAULT_STACK_STATE);
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  const runningServices = state.services.filter((s) => s.status === 'running').length;
+
+  return (
+    <div className="min-h-screen flex bg-[#F5F6F8] dark:bg-[#0F1115] text-slate-900 dark:text-slate-100">
+      <Sidebar
+        active={activeSection}
+        onSelect={setActiveSection}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        counts={{
+          runningServices,
+          totalServices: state.services.length,
+          vhosts: state.vhosts.length,
+          dns: state.dnsRecords.length,
+          certs: state.certificates.filter((c) => c.status !== 'revoked').length,
+          nodeApps: state.nodeApps.length,
+          databases: state.databases.length,
+        }}
+      />
+
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800/90 bg-white/90 dark:bg-[#14171D]/90 backdrop-blur-md">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden p-2 -ml-2 rounded-md text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="flex items-center gap-2 text-sm min-w-0 whitespace-nowrap">
+              <span className="text-slate-400 dark:text-slate-500 hidden sm:inline">
+                StackForge
+              </span>
+              <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">
+                /
+              </span>
+              <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                {SECTION_TITLES[activeSection]}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              aria-label="Reset stack configuration to defaults"
+              title="Reset defaults"
+              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <RotateCcw className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={darkMode ? 'Light mode' : 'Dark mode'}
+              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            {activeSection !== 'dmg' && (
+              <button
+                type="button"
+                onClick={() => setActiveSection('dmg')}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0A66D6] hover:bg-[#0854B3] dark:bg-[#3B82F6] dark:hover:bg-[#2563EB] rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <HardDriveDownload className="h-3.5 w-3.5" />
+                Export DMG
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
+          {activeSection === 'overview' && (
+            <OverviewView
+              state={state}
+              conflicts={conflicts}
+              onToggleService={handleToggleService}
+              onRestartService={handleRestartService}
+              onChangeServiceVersion={handleChangeServiceVersion}
+              onChangeServicePort={handleChangeServicePort}
+              onToggleAutoStart={handleToggleAutoStart}
+              onUpdatePhpSettings={(patch) =>
+                setState((prev) => ({
+                  ...prev,
+                  phpSettings: { ...prev.phpSettings, ...patch },
+                }))
+              }
+              onStartAll={handleStartAll}
+              onStopAll={handleStopAll}
+              onNavigate={setActiveSection}
+            />
+          )}
+
+          {activeSection === 'vhosts' && (
+            <VhostsView
+              vhosts={state.vhosts}
+              sslDir={sslDir}
+              defaultTld={state.dnsSettings.tld}
+              onSaveVhost={handleSaveVhost}
+              onToggleVhost={handleToggleVhost}
+              onDeleteVhost={handleDeleteVhost}
+            />
+          )}
+
+          {activeSection === 'dns' && (
+            <DnsView
+              state={state}
+              onAddRecord={handleAddDnsRecord}
+              onToggleRecord={handleToggleDnsRecord}
+              onDeleteRecord={handleDeleteDnsRecord}
+              onUpdateSettings={(patch) =>
+                setState((prev) => ({
+                  ...prev,
+                  dnsSettings: { ...prev.dnsSettings, ...patch },
+                }))
+              }
+            />
+          )}
+
+          {activeSection === 'ssl' && (
+            <SslView
+              state={state}
+              onIssueCert={handleIssueCert}
+              onRenewCert={handleRenewCert}
+              onRevokeCert={handleRevokeCert}
+              onDeleteCert={handleDeleteCert}
+              onToggleRootTrust={() =>
+                setState((prev) => ({
+                  ...prev,
+                  rootCa: {
+                    ...prev.rootCa,
+                    trustedInSystemKeychain: !prev.rootCa.trustedInSystemKeychain,
+                  },
+                }))
+              }
+            />
+          )}
+
+          {activeSection === 'node' && (
+            <NodeAppsView
+              apps={state.nodeApps}
+              defaultTld={state.dnsSettings.tld}
+              onAddApp={handleAddNodeApp}
+              onToggleApp={handleToggleNodeApp}
+              onRestartApp={handleRestartNodeApp}
+              onDeleteApp={handleDeleteNodeApp}
+            />
+          )}
+
+          {activeSection === 'mysql' && (
+            <MysqlView
+              state={state}
+              onAddDatabase={handleAddDatabase}
+              onDeleteDatabase={handleDeleteDatabase}
+              onAddUser={handleAddUser}
+              onDeleteUser={handleDeleteUser}
+              onUpdateSettings={(patch) =>
+                setState((prev) => ({
+                  ...prev,
+                  mysqlSettings: { ...prev.mysqlSettings, ...patch },
+                }))
+              }
+            />
+          )}
+
+          {activeSection === 'configs' && <ConfigsView state={state} />}
+
+          {activeSection === 'dmg' && (
+            <DmgBuilderView
+              state={state}
+              onUpdateConfig={(patch: Partial<DmgBuildConfig>) =>
+                setState((prev) => ({
+                  ...prev,
+                  dmgConfig: { ...prev.dmgConfig, ...patch },
+                }))
+              }
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
